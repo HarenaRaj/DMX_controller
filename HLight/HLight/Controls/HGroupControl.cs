@@ -33,6 +33,9 @@ namespace HLight.Controls
         private HTrackBar _channelFaderBar;
 
         private GroupRepository _groupRepository;
+        private SceneRepository _sceneRepository;
+        private ScenePageRepository _scenePageRepository;
+        private AnimationRepository _animationRepository;
         public HGroupControl()
         {
             InitializeComponent();
@@ -51,7 +54,14 @@ namespace HLight.Controls
             HTrackBar channelFaderBar) : this()
         {
             Group = group;
-            group.ScenePages = new List<ScenePage>();
+            if (Group.ScenePages == null)
+            {
+                Group.ScenePages = new List<ScenePage>();
+            }
+            if (Group.Leds == null)
+            {
+                Group.Leds = new List<Led>();
+            }
             SelectedLedControls = selectedLedControls;
             _groupControls = groupControls;
             _channelMasterDimmerBar = channelMasterDimmerBar;
@@ -59,6 +69,28 @@ namespace HLight.Controls
             _channelFaderBar = channelFaderBar;
 
             _groupRepository = GroupRepository.GetInstance();
+            _sceneRepository = SceneRepository.GetInstance();
+            _scenePageRepository = ScenePageRepository.GetInstance();
+            _animationRepository = AnimationRepository.GetInstance();
+            Animations = _animationRepository.GetAnimationsByGroupId(Group.Id);
+
+            for (int i = 0; i < group.ScenePages.Count; i++)
+            {
+                var scenes = _sceneRepository.GetScenesByScenePageKey(group.ScenePages[i].Key);
+                foreach (var scene in scenes)
+                {
+                    SceneTabControl.SelectedIndex = i;
+                    var panel = SceneTabControl.SelectedTab.Controls.OfType<Control>().Where(x => x is FlowLayoutPanel).FirstOrDefault();
+                    insertSceneInScenePagePanel(scene, (FlowLayoutPanel)panel);
+                }
+                group.ScenePages[i].Scenes = scenes;
+            }
+
+            foreach (var animation in Animations)
+            {
+                insertAnimationInGroupPanel(animation);
+            }
+
             foreach (var led in selectedLedControls)
             {
                 insertLedInLedPanel(led);
@@ -162,8 +194,12 @@ namespace HLight.Controls
                     scenePage = new ScenePage()
                     {
                         Name = SceneTabControl.SelectedTab.Name,
-                        Scenes = new List<Scene>()
+                        Scenes = new List<Scene>(),
+                        GroupId = Group.Id,
+                        Key = Guid.NewGuid(),
                     };
+
+                    scenePage.Id = _scenePageRepository.InsertScenePage(scenePage);
                 }
 
                 var lastScene = scenePage.Scenes.LastOrDefault();
@@ -174,13 +210,16 @@ namespace HLight.Controls
                 {
                     Order = index,
                     Name = index.ToString(),
-                    Leds = new List<Led>()
+                    Leds = new List<Led>(),
+                    ScenePageId = scenePage.Id,
+                    Key = Guid.NewGuid()
                 };
 
                 foreach (var led in LedControls)
                 {
                     var newLed = new Led()
                     {
+                        Id = led.Led.Id,
                         Key = led.Led.Key,
                         Name = led.Led.Name,
                         ChannelBegin = led.Led.ChannelBegin,
@@ -201,14 +240,11 @@ namespace HLight.Controls
                     }
                     scene.Leds.Add(newLed);
                 }
-                var buttonScene = new HSceneButton();
-                buttonScene.Location = new System.Drawing.Point(((buttonScene.Width + 5) * (SceneTabControl.SelectedTab.Controls.Count - 2)), 0);
-                buttonScene.Name = scene.Name;
-                buttonScene.Text = scene.Name;
-                buttonScene.MouseDown += ButtonScene_Click;
-                buttonScene.Scene = scene;
+
+                _sceneRepository.InsertScene(scene);
                 var pannel = SceneTabControl.SelectedTab.Controls.OfType<Control>().Where(x => x is FlowLayoutPanel).FirstOrDefault();
-                pannel.Controls.Add(buttonScene);
+                insertSceneInScenePagePanel(scene, (FlowLayoutPanel)pannel);
+
                 scenePage.Scenes.Add(scene);
 
                 if (!Group.ScenePages.Contains(scenePage))
@@ -216,6 +252,16 @@ namespace HLight.Controls
                     Group.ScenePages.Add(scenePage);
                 }
             }
+        }
+
+        private void insertSceneInScenePagePanel(Scene scene, FlowLayoutPanel panel)
+        {
+            var buttonScene = new HSceneButton();
+            buttonScene.Name = scene.Name;
+            buttonScene.Text = scene.Name;
+            buttonScene.MouseDown += ButtonScene_Click;
+            buttonScene.Scene = scene;
+            panel.Controls.Add(buttonScene);
         }
 
         private void ButtonScene_Click(object sender, MouseEventArgs e)
@@ -317,8 +363,16 @@ namespace HLight.Controls
                 Order = index,
                 Fader = _channelFaderBar.ChannelTrackBar.Value,
                 Speed = _channelMasterSpeedBar.ChannelTrackBar.Value,
+                Key = Guid.NewGuid(),
+                GroupId = Group.Id
             };
+            insertAnimationInGroupPanel(animation);
+            Animations.Add(animation);
+            _animationRepository.InsertAnimation(animation);
+        }
 
+        private void insertAnimationInGroupPanel(Animation animation)
+        {
             var buttonAnimation = new HAnimationButton();
             buttonAnimation.Location = new System.Drawing.Point((buttonAnimation.Width + 5) * (AnimationPanel.Controls.Count), 0);
             buttonAnimation.Name = animation.Name;
@@ -326,7 +380,6 @@ namespace HLight.Controls
             buttonAnimation.MouseDown += ButtonAnimation_Click;
             buttonAnimation.Animation = animation;
             AnimationPanel.Controls.Add(buttonAnimation);
-            Animations.Add(animation);
         }
 
         private void ButtonAnimation_Click(object sender, MouseEventArgs e)
@@ -381,6 +434,7 @@ namespace HLight.Controls
 
         private void DeleteSceneMenuItem_Click(object sender, EventArgs e)
         {
+            _sceneRepository.DeleteScene(_currentSceneButton.Scene.Key);
             _currentPanel = SceneTabControl.SelectedTab.Controls.OfType<FlowLayoutPanel>().First();
             var scenePage = Group.ScenePages.Where(x => x.Name == SceneTabControl.SelectedTab.Name).FirstOrDefault();
             scenePage.Scenes.Remove(_currentSceneButton.Scene);
@@ -426,6 +480,11 @@ namespace HLight.Controls
         private void NameGroupText_TextChanged(object sender, EventArgs e)
         {
             _groupRepository.UpdateName(Group.Key, NameGroupText.Text);
+        }
+
+        private void SceneTabControl_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            PauseAutoScene();
         }
     }
 }

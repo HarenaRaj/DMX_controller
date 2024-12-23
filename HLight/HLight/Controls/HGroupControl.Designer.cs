@@ -261,6 +261,7 @@
             this.SceneTabControl.Size = new System.Drawing.Size(476, 153);
             this.SceneTabControl.TabIndex = 11;
             this.SceneTabControl.UseSelectable = true;
+            this.SceneTabControl.SelectedIndexChanged += new System.EventHandler(this.SceneTabControl_SelectedIndexChanged);
             // 
             // Bank1
             // 

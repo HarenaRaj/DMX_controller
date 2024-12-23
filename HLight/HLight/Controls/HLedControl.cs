@@ -157,7 +157,7 @@ namespace HLight
             else channelG.Value -= 15;
 
             if (_tempB > channelB.Value) channelB.Value += 15; 
-            else if (_tempR == channelB.Value) channelB.Value = _tempB; 
+            else if (_tempB == channelB.Value) channelB.Value = _tempB; 
             else channelB.Value -= 15;
 
             ChangeColor(255, channelR.Value * channelD.Value / 255, 

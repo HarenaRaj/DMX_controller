@@ -3,6 +3,7 @@ using HLight.Models;
 using MySql.Data.MySqlClient;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace HLight.Repositories
 {
@@ -30,21 +31,44 @@ namespace HLight.Repositories
         public List<Group> GetGroups()
         {
             var command = new MySqlCommand(@"
-                SELECT * FROM `group`", _context.Connection);
+                SELECT 
+                    g.id AS GroupId, g.name AS GroupName, g.key AS GroupKey, 
+                    sp.id AS ScenePageId, sp.name AS ScenePageName, sp.group_id AS ScenePageGroupId, sp.key AS ScenePageKey
+                FROM `group` g
+                LEFT JOIN `scene_page` sp ON g.id = sp.group_id;", _context.Connection);
 
             var reader = command.ExecuteReader();
+
             var groups = new List<Group>();
 
             while (reader.Read())
             {
-                var group = new Group
+                var group = groups.FirstOrDefault(x => x.Id == reader.GetInt32("GroupId"));
+                if (group == null)
                 {
-                    Id = reader.GetInt32("id"),
-                    Name = reader.GetString("name"),
-                    Key = Guid.Parse(reader.GetString("key")),
-                    Leds = new List<Led>()
-                };
-                groups.Add(group);
+                    group = new Group
+                    {
+                        Id = reader.GetInt32("GroupId"),
+                        Name = reader.GetString("GroupName"),
+                        Key = Guid.Parse(reader.GetString("GroupKey")),
+                        Leds = new List<Led>(),
+                        ScenePages = new List<ScenePage>()
+                    };
+                    groups.Add(group);
+                }
+
+                if (!reader.IsDBNull(reader.GetOrdinal("ScenePageId")))
+                {
+                    var scenePage = new ScenePage
+                    {
+                        Id = reader.GetInt32("ScenePageId"),
+                        Name = reader.GetString("ScenePageName"),
+                        GroupId = reader.GetInt32("ScenePageGroupId"),
+                        Key = Guid.Parse(reader.GetString("ScenePageKey")),
+                        Scenes = new List<Scene>()
+                    };
+                    group.ScenePages.Add(scenePage);
+                }
             }
             reader.Close();
             return groups;
@@ -72,7 +96,7 @@ namespace HLight.Repositories
             return group;
         }
 
-        public void InsertGroup(Group group)
+        public int InsertGroup(Group group)
         {
             using (var connection = _context.Connection)
             {
@@ -81,12 +105,17 @@ namespace HLight.Repositories
                     try
                     {
                         var insertGroupCommand = new MySqlCommand(@"
-                            INSERT INTO `group` (`key`, `name`) VALUES (@Key, @Name)", connection, transaction);
+                            INSERT INTO `group` (`key`, `name`) VALUES (@Key, @Name);
+                            SELECT LAST_INSERT_ID();", connection, transaction);
 
                         insertGroupCommand.Parameters.AddWithValue("@Name", group.Name);
                         insertGroupCommand.Parameters.AddWithValue("@Key", group.Key.ToString());
-                        insertGroupCommand.ExecuteNonQuery();
+
+                        var scenePageId = Convert.ToInt32(insertGroupCommand.ExecuteScalar());
+
                         transaction.Commit();
+
+                        return scenePageId;
                     }
                     catch (Exception ex)
                     {

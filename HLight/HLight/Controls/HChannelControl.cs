@@ -43,6 +43,7 @@ namespace HLight.Forms
             channelMasterDimmerBar.ChannelLabel.Text = ChanneTypeString.GetString(ChannelType.MasterDimmer);
             channelMasterDimmerBar.Type = ChannelType.MasterDimmer;
             channelMasterDimmerBar.ChannelTrackBar.Value = 255;
+            channelMasterDimmerBar.ChannelTrackBar.LargeChange = 15;
             channelMasterDimmerBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelMasterDimmerTrackBar_ValueChanged);
 
             HTrackBar channelMasterSpeedBar = new HTrackBar();
@@ -53,6 +54,7 @@ namespace HLight.Forms
             channelMasterSpeedBar.Type = ChannelType.MasterSpeed;
             channelMasterSpeedBar.ChannelTrackBar.Maximum = 5000;
             channelMasterSpeedBar.ChannelTrackBar.Minimum = 100;
+            channelMasterSpeedBar.ChannelTrackBar.LargeChange = 15;
             channelMasterSpeedBar.ChannelTrackBar.Value = channelMasterSpeedBar.ChannelTrackBar.Maximum;
             channelMasterSpeedBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelMasterSpeedTrackBar_ValueChanged);
 
@@ -64,6 +66,7 @@ namespace HLight.Forms
             channelFaderBar.Type = ChannelType.Fader;
             channelFaderBar.ChannelTrackBar.Maximum = 100;
             channelFaderBar.ChannelTrackBar.Minimum = 1;
+            channelFaderBar.ChannelTrackBar.LargeChange = 15;
             channelFaderBar.ChannelTrackBar.Value = channelFaderBar.ChannelTrackBar.Minimum;
             channelFaderBar.ChannelTrackBar.RightToLeft = RightToLeft.Yes;
             channelFaderBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelFaderTrackBar_ValueChanged);
@@ -119,6 +122,7 @@ namespace HLight.Forms
                     _channelBar.Location = new System.Drawing.Point(310 + (80 * i), 55);
                     _channelBar.Name = SelectedLedControls.Last().Led.Channels[i].Type.ToString();
                     _channelBar.AutoSize = false;
+                    _channelBar.ChannelTrackBar.LargeChange = 15;
                     _channelBar.ChannelLabel.Text = ChanneTypeString.GetString(SelectedLedControls.Last().Led.Channels[i].Type);
                     _channelBar.Type = SelectedLedControls.Last().Led.Channels[i].Type;
                     _channelBar.Id = SelectedLedControls.Last().Led.Key;

@@ -227,16 +227,7 @@ namespace HLight
                 {
                     this.unselectOtherLeds(currentLed);
                 }
-                _selectedLedControls = _ledControls.Where(x => x.IsSelected).ToList();
-                this.setSelectedGroups(_selectedLedControls);
-                if (_channelControl == null || _channelControl.IsDisposed)
-                {
-                    _channelControl = new HChannelControl(_ledControls, _selectedLedControls, _groupControls);
-                }
-                else
-                {
-                    _channelControl.Init(_ledControls, _selectedLedControls, _groupControls);
-                }
+                initChannel();
 
                 if (_selectedLedControls.Count > 1)
                 {
@@ -252,6 +243,20 @@ namespace HLight
             }
         }
 
+        private void initChannel()
+        {
+            _selectedLedControls = _ledControls.Where(x => x.IsSelected).ToList();
+            this.setSelectedGroups(_selectedLedControls);
+            if (_channelControl == null || _channelControl.IsDisposed)
+            {
+                _channelControl = new HChannelControl(_ledControls, _selectedLedControls, _groupControls);
+            }
+            else
+            {
+                _channelControl.Init(_ledControls, _selectedLedControls, _groupControls);
+            }
+        }
+
         private void unselectOtherLeds(HLedControl currentLed)
         {
             foreach (var ledControl in _ledControls)
@@ -263,6 +268,16 @@ namespace HLight
             }
         }
 
+        private void selectAllLeds()
+        {
+            foreach (var ledControl in _ledControls)
+            {
+                ledControl.SetSelected(true);
+            }
+            _selectedLedControls = _ledControls;
+            initChannel();
+        }
+
         private void AddGroupButton_Click(object sender, EventArgs e)
         {
             var group = new Group()
@@ -271,8 +286,8 @@ namespace HLight
                 Name = "Groupe " + (this._groupControls.Count + 1)
             };
 
+            group.Id = this._groupRepository.InsertGroup(group);
             insertGroupInGroupPanel(_selectedLedControls, group);
-            this._groupRepository.InsertGroup(group);
         }
 
         private void insertGroupInGroupPanel(List<HLedControl> ledControls, Group group)
@@ -338,6 +353,10 @@ namespace HLight
                 {
                     PauseAllButton_Click(sender, e);
                 }
+                if (e.KeyCode == Keys.W)
+                {
+                    selectAllLeds();
+                }
                 if (_groupControls.Count > 0)
                 {
                     if (e.KeyCode == Keys.D1 && _groupControls.Count > 0) _groupControls[0].SelectGroup(true);
@@ -400,12 +419,20 @@ namespace HLight
         {
             if (_serialPort == null || !_serialPort.IsOpen)
             {
-                string portName = ComComboBox.SelectedItem.ToString() ;
-                int baudRate = 250000;
-                _serialPort = new SerialPort(portName, baudRate);
-                _serialPort.Open();
-                ComButton.Text = "Se Déconnecter";
-                MessageBox.Show($"Port \"{portName}\" connecté");
+                if (ComComboBox.SelectedItem == null)
+                {
+                    MessageBox.Show("Veuillez connecter l'interface DMX");
+                }
+                else
+                {
+                    string portName = ComComboBox.SelectedItem.ToString() ;
+                    int baudRate = 250000;
+                    _serialPort = new SerialPort(portName, baudRate);
+                    _serialPort.Open();
+                    ComButton.Text = "Se Déconnecter";
+                    TimerSerial.Start();
+                    MessageBox.Show($"Port \"{portName}\" connecté");
+                }
             }
             else
             {
@@ -413,8 +440,6 @@ namespace HLight
                 TimerSerial.Stop();
                 ComButton.Text = "Se Connecter";
             }
-
-            TimerSerial.Start();
         }
 
         private void TimerSerial_Tick(object sender, EventArgs e)
