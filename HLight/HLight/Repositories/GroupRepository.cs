@@ -1,22 +1,15 @@
-﻿using HLight.Context;
-using HLight.Models;
-using MySql.Data.MySqlClient;
+﻿using HLight.Models;
+using HLight.Models.Show;
+using HLight.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace HLight.Repositories
 {
+    /// <summary>Groupes du show et LED qu'ils contiennent.</summary>
     public sealed class GroupRepository
     {
-        private HLightContext _context;
-        private LedRepository _ledRepository;
-        public GroupRepository()
-        {
-            _context = HLightContext.GetInstance();
-            _ledRepository = LedRepository.GetInstance();
-        }
-
         private static GroupRepository _instance;
 
         public static GroupRepository GetInstance()
@@ -28,240 +21,105 @@ namespace HLight.Repositories
             return _instance;
         }
 
+        private static ShowStore Store => ShowStore.Current;
+        private static ShowDocument Document => ShowStore.Current.Document;
+
+        /// <summary>Groupes avec leurs pages de scènes (sans les scènes, chargées par SceneRepository).</summary>
         public List<Group> GetGroups()
         {
-            var command = new MySqlCommand(@"
-                SELECT 
-                    g.id AS GroupId, g.name AS GroupName, g.key AS GroupKey, 
-                    sp.id AS ScenePageId, sp.name AS ScenePageName, sp.group_id AS ScenePageGroupId, sp.key AS ScenePageKey
-                FROM `group` g
-                LEFT JOIN `scene_page` sp ON g.id = sp.group_id;", _context.Connection);
-
-            var reader = command.ExecuteReader();
-
-            var groups = new List<Group>();
-
-            while (reader.Read())
+            return Document.Groups.OrderBy(x => x.Id).Select(group => new Group
             {
-                var group = groups.FirstOrDefault(x => x.Id == reader.GetInt32("GroupId"));
-                if (group == null)
+                Id = group.Id,
+                Key = group.Key,
+                Name = group.Name,
+                Leds = new List<Led>(),
+                ScenePages = group.ScenePages.OrderBy(x => x.Id).Select(page => new ScenePage
                 {
-                    group = new Group
-                    {
-                        Id = reader.GetInt32("GroupId"),
-                        Name = reader.GetString("GroupName"),
-                        Key = Guid.Parse(reader.GetString("GroupKey")),
-                        Leds = new List<Led>(),
-                        ScenePages = new List<ScenePage>()
-                    };
-                    groups.Add(group);
-                }
-
-                if (!reader.IsDBNull(reader.GetOrdinal("ScenePageId")))
-                {
-                    var scenePage = new ScenePage
-                    {
-                        Id = reader.GetInt32("ScenePageId"),
-                        Name = reader.GetString("ScenePageName"),
-                        GroupId = reader.GetInt32("ScenePageGroupId"),
-                        Key = Guid.Parse(reader.GetString("ScenePageKey")),
-                        Scenes = new List<Scene>()
-                    };
-                    group.ScenePages.Add(scenePage);
-                }
-            }
-            reader.Close();
-            return groups;
+                    Id = page.Id,
+                    Key = page.Key,
+                    Name = page.Name,
+                    GroupId = group.Id,
+                    Scenes = new List<Scene>()
+                }).ToList()
+            }).ToList();
         }
 
         public Group GetGroupByKey(Guid key)
         {
-            var command = new MySqlCommand(@"
-                SELECT * FROM `group` where `key` = @Key", _context.Connection);
-
-            command.Parameters.AddWithValue("@Key", key.ToString());
-
-            var reader = command.ExecuteReader();
-            var group = new Group();
-
-            while (reader.Read())
-            {
-                group.Id = reader.GetInt32("id");
-                group.Name = reader.GetString("name");
-                group.Key = Guid.Parse(reader.GetString("key"));
-                group.Leds = new List<Led>();
-                group.ScenePages = new List<ScenePage>();
-            }
-            reader.Close();
-            return group;
+            var group = ShowMapping.FindGroup(Document, key);
+            return group == null
+                ? new Group()
+                : new Group
+                {
+                    Id = group.Id,
+                    Key = group.Key,
+                    Name = group.Name,
+                    Leds = new List<Led>(),
+                    ScenePages = new List<ScenePage>()
+                };
         }
 
         public int InsertGroup(Group group)
         {
-            using (var connection = _context.Connection)
+            var data = new GroupData
             {
-                using (var transaction = connection.BeginTransaction())
-                {
-                    try
-                    {
-                        var insertGroupCommand = new MySqlCommand(@"
-                            INSERT INTO `group` (`key`, `name`) VALUES (@Key, @Name);
-                            SELECT LAST_INSERT_ID();", connection, transaction);
-
-                        insertGroupCommand.Parameters.AddWithValue("@Name", group.Name);
-                        insertGroupCommand.Parameters.AddWithValue("@Key", group.Key.ToString());
-
-                        var scenePageId = Convert.ToInt32(insertGroupCommand.ExecuteScalar());
-
-                        transaction.Commit();
-
-                        return scenePageId;
-                    }
-                    catch (Exception ex)
-                    {
-                        transaction.Rollback();
-                        throw;
-                    }
-                }
-            }
+                Id = Document.NewId(),
+                Key = group.Key,
+                Name = group.Name
+            };
+            Document.Groups.Add(data);
+            Store.MarkChanged($"Ajouter le groupe « {group.Name} »");
+            return data.Id;
         }
 
         public void UpdateName(Guid key, string name)
         {
-            using (var connection = _context.Connection)
-            {
-                using (var transaction = connection.BeginTransaction())
-                {
-                    try
-                    {
-                        var updateLedCommand = new MySqlCommand(@"
-                            UPDATE `group` 
-                            SET name = @Name
-                            WHERE `key` = @Key;", connection, transaction);
-
-                        updateLedCommand.Parameters.AddWithValue("@Name", name);
-                        updateLedCommand.Parameters.AddWithValue("@Key", key.ToString());
-
-                        updateLedCommand.ExecuteNonQuery();
-
-                        transaction.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        transaction.Rollback();
-                        throw;
-                    }
-                }
-            }
+            var group = ShowMapping.FindGroup(Document, key);
+            if (group == null || group.Name == name) return;
+            group.Name = name;
+            Store.MarkChanged("Renommer un groupe");
         }
 
         public void DeleteGroup(Guid key)
         {
-            using (var connection = _context.Connection)
-            {
-                using (var transaction = connection.BeginTransaction())
-                {
-                    try
-                    {
-                        var deleteGroupCommand = new MySqlCommand(@"
-                            DELETE FROM `group` WHERE `key` = @Key;", connection, transaction);
-
-                        deleteGroupCommand.Parameters.AddWithValue("@Key", key.ToString());
-
-                        deleteGroupCommand.ExecuteNonQuery();
-
-                        transaction.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        transaction.Rollback();
-                        throw;
-                    }
-                }
-            }
+            var group = ShowMapping.FindGroup(Document, key);
+            if (group == null) return;
+            Document.Groups.Remove(group);
+            Store.MarkChanged($"Supprimer le groupe « {group.Name} »");
         }
 
         public void AddLed(Guid groupKey, Guid ledKey)
         {
-            var group = this.GetGroupByKey(groupKey);
-            var led = _ledRepository.GetLedWithoutChannelByKey(ledKey);
-            using (var connection = _context.Connection)
-            {
-                using (var transaction = connection.BeginTransaction())
-                {
-                    try
-                    {
-                        var insertGroupCommand = new MySqlCommand(@"
-                            INSERT INTO `led_group` (`led_id`, `group_id`) VALUES (@LedId, @GroupId)", connection, transaction);
-
-                        insertGroupCommand.Parameters.AddWithValue("@LedId", led.Id);
-                        insertGroupCommand.Parameters.AddWithValue("@GroupId", group.Id);
-                        insertGroupCommand.ExecuteNonQuery();
-                        transaction.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        transaction.Rollback();
-                        throw;
-                    }
-                }
-            }
+            var group = ShowMapping.FindGroup(Document, groupKey);
+            if (group == null || group.LedKeys.Contains(ledKey)) return;
+            if (!Document.Leds.Any(x => x.Key == ledKey)) return;
+            group.LedKeys.Add(ledKey);
+            Store.MarkChanged($"Ajouter une LED au groupe « {group.Name} »");
         }
 
         public List<Led> GetLedInGroup(Guid groupKey)
         {
-            var command = new MySqlCommand(@"
-                SELECT l.*
-                FROM led l
-                JOIN led_group lg ON l.id = lg.led_id
-                JOIN `group` g ON lg.group_id = g.id
-                WHERE g.key = @GroupKey;", _context.Connection);
+            var group = ShowMapping.FindGroup(Document, groupKey);
+            if (group == null) return new List<Led>();
 
-            command.Parameters.AddWithValue("@GroupKey", groupKey);
-
-            var reader = command.ExecuteReader();
             var leds = new List<Led>();
-
-            while (reader.Read())
+            foreach (var ledKey in group.LedKeys)
             {
-                var led = new Led
+                var led = Document.Leds.FirstOrDefault(x => x.Key == ledKey);
+                if (led != null)
                 {
-                    Id = reader.GetInt32("id"),
-                    Name = reader.GetString("name"),
-                    Key = Guid.Parse(reader.GetString("key"))
-                };
-                leds.Add(led);
+                    leds.Add(new Led { Id = led.Id, Key = led.Key, Name = led.Name });
+                }
             }
-            reader.Close();
             return leds;
         }
 
         public void RemoveLedInGroup(int ledId, int groupId)
         {
-            using (var connection = _context.Connection)
-            {
-                using (var transaction = connection.BeginTransaction())
-                {
-                    try
-                    {
-                        var removeLedCommand = new MySqlCommand(@"
-                            DELETE FROM led_group
-                            WHERE led_id = @LedId AND group_id = @GroupId;", connection, transaction);
-
-                        removeLedCommand.Parameters.AddWithValue("@LedId", ledId);
-                        removeLedCommand.Parameters.AddWithValue("@GroupId", groupId);
-
-                        removeLedCommand.ExecuteNonQuery();
-
-                        transaction.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        transaction.Rollback();
-                        throw;
-                    }
-                }
-            }
+            var group = ShowMapping.FindGroup(Document, groupId);
+            var led = Document.Leds.FirstOrDefault(x => x.Id == ledId);
+            if (group == null || led == null || !group.LedKeys.Remove(led.Key)) return;
+            Store.MarkChanged($"Retirer « {led.Name} » du groupe « {group.Name} »");
         }
     }
 }

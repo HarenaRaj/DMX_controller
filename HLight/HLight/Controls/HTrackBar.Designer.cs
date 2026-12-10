@@ -36,15 +36,17 @@
             // ChannelTrackBar
             // 
             this.ChannelTrackBar.AutoSize = false;
-            this.ChannelTrackBar.LargeChange = 50;
             this.ChannelTrackBar.Location = new System.Drawing.Point(21, 3);
             this.ChannelTrackBar.Margin = new System.Windows.Forms.Padding(0);
             this.ChannelTrackBar.Maximum = 255;
             this.ChannelTrackBar.Name = "ChannelTrackBar";
             this.ChannelTrackBar.Orientation = System.Windows.Forms.Orientation.Vertical;
             this.ChannelTrackBar.Size = new System.Drawing.Size(80, 321);
+            this.ChannelTrackBar.SmallChange = 5;
             this.ChannelTrackBar.TabIndex = 0;
+            this.ChannelTrackBar.TickFrequency = 5;
             this.ChannelTrackBar.TickStyle = System.Windows.Forms.TickStyle.Both;
+            this.ChannelTrackBar.Value = 5;
             // 
             // ChannelLabel
             // 

@@ -39,15 +39,7 @@ namespace HLight
 
         private Image setImageByType(LedType type)
         {
-            switch (type)
-            {
-                case LedType.LPC007H:
-                    return global::HLight.Properties.Resources.lpc007h;
-                case LedType.LPC007:
-                    return global::HLight.Properties.Resources.lpc007;
-                default:
-                    return global::HLight.Properties.Resources.lpc007h;
-            }
+            return HLight.Services.AppImages.Fixture(type);
         }
 
         private void LebBox_Click(object sender, System.EventArgs e)

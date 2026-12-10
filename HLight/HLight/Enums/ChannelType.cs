@@ -21,11 +21,11 @@
             switch (type)
             {
                 case ChannelType.MasterDimmer:
-                    return "Dimmer Mètre";
+                    return "Grand Master";
                 case ChannelType.MasterSpeed:
-                    return "Vitesse Mètre";
+                    return "Vitesse";
                 case ChannelType.Fader:
-                    return "Fader";
+                    return "Fondu";
                 case ChannelType.Dimmer:
                     return "Dimmer";
                 case ChannelType.Red:

@@ -40,6 +40,7 @@
             this.SceneTabPage = new MetroFramework.Controls.MetroTabPage();
             this.AddAnimationButton = new MetroFramework.Controls.MetroButton();
             this.PlayPauseButton = new MetroFramework.Controls.MetroButton();
+            this.OffButton = new MetroFramework.Controls.MetroButton();
             this.SceneTabControl = new MetroFramework.Controls.MetroTabControl();
             this.Bank1 = new MetroFramework.Controls.MetroTabPage();
             this.BankPanel1 = new System.Windows.Forms.FlowLayoutPanel();
@@ -61,6 +62,7 @@
             this.AnimationPanel = new System.Windows.Forms.FlowLayoutPanel();
             this.AnimationLabel = new MetroFramework.Controls.MetroLabel();
             this.AddSceneButton = new MetroFramework.Controls.MetroButton();
+            this.FlashButton = new MetroFramework.Controls.MetroButton();
             this.TimerSpeed = new System.Windows.Forms.Timer(this.components);
             this.TimerAnimation = new System.Windows.Forms.Timer(this.components);
             this.SceneContextMenu = new MetroFramework.Controls.MetroContextMenu(this.components);
@@ -164,9 +166,9 @@
             // 
             // AddLedButton
             // 
-            this.AddLedButton.Location = new System.Drawing.Point(311, 14);
+            this.AddLedButton.Location = new System.Drawing.Point(265, 14);
             this.AddLedButton.Name = "AddLedButton";
-            this.AddLedButton.Size = new System.Drawing.Size(138, 25);
+            this.AddLedButton.Size = new System.Drawing.Size(110, 25);
             this.AddLedButton.TabIndex = 12;
             this.AddLedButton.Text = "Ajout LED";
             this.AddLedButton.UseSelectable = true;
@@ -206,6 +208,7 @@
             // 
             this.SceneTabPage.Controls.Add(this.AddAnimationButton);
             this.SceneTabPage.Controls.Add(this.PlayPauseButton);
+            this.SceneTabPage.Controls.Add(this.OffButton);
             this.SceneTabPage.Controls.Add(this.SceneLabel);
             this.SceneTabPage.Controls.Add(this.SceneTabControl);
             this.SceneTabPage.HorizontalScrollbarBarColor = true;
@@ -242,6 +245,18 @@
             this.PlayPauseButton.TabIndex = 10;
             this.PlayPauseButton.UseSelectable = true;
             this.PlayPauseButton.Click += new System.EventHandler(this.PlayPauseButton_Click);
+            // 
+            // OffButton
+            // 
+            this.OffButton.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.OffButton.FontWeight = MetroFramework.MetroButtonWeight.Bold;
+            this.OffButton.Location = new System.Drawing.Point(608, 113);
+            this.OffButton.Name = "OffButton";
+            this.OffButton.Size = new System.Drawing.Size(40, 40);
+            this.OffButton.TabIndex = 13;
+            this.OffButton.Text = "OFF";
+            this.OffButton.UseSelectable = false;
+            this.OffButton.Click += new System.EventHandler(this.OffButton_Click);
             // 
             // SceneTabControl
             // 
@@ -288,7 +303,7 @@
             this.BankPanel1.Dock = System.Windows.Forms.DockStyle.Top;
             this.BankPanel1.Location = new System.Drawing.Point(0, 0);
             this.BankPanel1.Name = "BankPanel1";
-            this.BankPanel1.Size = new System.Drawing.Size(468, 0);
+            this.BankPanel1.Size = new System.Drawing.Size(442, 0);
             this.BankPanel1.TabIndex = 2;
             // 
             // Bank2
@@ -513,13 +528,25 @@
             // 
             // AddSceneButton
             // 
-            this.AddSceneButton.Location = new System.Drawing.Point(455, 14);
+            this.AddSceneButton.Location = new System.Drawing.Point(381, 14);
             this.AddSceneButton.Name = "AddSceneButton";
-            this.AddSceneButton.Size = new System.Drawing.Size(138, 25);
+            this.AddSceneButton.Size = new System.Drawing.Size(110, 25);
             this.AddSceneButton.TabIndex = 14;
             this.AddSceneButton.Text = "Ajout Scène";
             this.AddSceneButton.UseSelectable = true;
             this.AddSceneButton.Click += new System.EventHandler(this.AddSceneButton_Click);
+            // 
+            // FlashButton
+            // 
+            this.FlashButton.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.FlashButton.Location = new System.Drawing.Point(497, 14);
+            this.FlashButton.Name = "FlashButton";
+            this.FlashButton.Size = new System.Drawing.Size(110, 25);
+            this.FlashButton.TabIndex = 16;
+            this.FlashButton.Text = "Flash (X)";
+            this.FlashButton.UseSelectable = false;
+            this.FlashButton.MouseDown += new System.Windows.Forms.MouseEventHandler(this.FlashButton_MouseDown);
+            this.FlashButton.MouseUp += new System.Windows.Forms.MouseEventHandler(this.FlashButton_MouseUp);
             // 
             // TimerSpeed
             // 
@@ -591,6 +618,7 @@
             this.AutoScaleDimensions = new System.Drawing.SizeF(9F, 20F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.Controls.Add(this.DeleteGroupButton);
+            this.Controls.Add(this.FlashButton);
             this.Controls.Add(this.AddSceneButton);
             this.Controls.Add(this.LedGroupTabControl);
             this.Controls.Add(this.AddLedButton);
@@ -643,8 +671,10 @@
         private MetroFramework.Controls.MetroTabPage LedTabPage;
         private MetroFramework.Controls.MetroTabPage SceneTabPage;
         private MetroFramework.Controls.MetroButton AddSceneButton;
+        private MetroFramework.Controls.MetroButton FlashButton;
         public MetroFramework.Controls.MetroTextBox NameGroupText;
         private MetroFramework.Controls.MetroButton PlayPauseButton;
+        private MetroFramework.Controls.MetroButton OffButton;
         public System.Windows.Forms.Timer TimerSpeed;
         private MetroFramework.Controls.MetroTabPage Bank1;
         private MetroFramework.Controls.MetroTabPage Bank2;

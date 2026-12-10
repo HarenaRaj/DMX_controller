@@ -147,7 +147,6 @@
             this.GroupParentPanel.Name = "GroupParentPanel";
             this.GroupParentPanel.Size = new System.Drawing.Size(704, 993);
             this.GroupParentPanel.TabIndex = 0;
-            this.GroupParentPanel.Visible = false;
             // 
             // GroupPanel
             // 

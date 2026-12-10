@@ -34,11 +34,7 @@ namespace HLight
             this.ChannelLabel = new MetroFramework.Controls.MetroLabel();
             this.NameLabel = new MetroFramework.Controls.MetroLabel();
             this.LebBox = new System.Windows.Forms.PictureBox();
-            this.ledColorBox = new System.Windows.Forms.PictureBox();
-            this.timerLed = new System.Windows.Forms.Timer(this.components);
-            this.TimerFader = new System.Windows.Forms.Timer(this.components);
             ((System.ComponentModel.ISupportInitialize)(this.LebBox)).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)(this.ledColorBox)).BeginInit();
             this.SuspendLayout();
             // 
             // ChannelLabel
@@ -85,36 +81,16 @@ namespace HLight
             this.LebBox.TabIndex = 3;
             this.LebBox.TabStop = false;
             // 
-            // ledColorBox
-            // 
-            this.ledColorBox.BackColor = System.Drawing.Color.Transparent;
-            this.ledColorBox.Location = new System.Drawing.Point(86, 22);
-            this.ledColorBox.Name = "ledColorBox";
-            this.ledColorBox.Size = new System.Drawing.Size(35, 35);
-            this.ledColorBox.TabIndex = 4;
-            this.ledColorBox.TabStop = false;
-            // 
-            // timerLed
-            // 
-            this.timerLed.Tick += new System.EventHandler(this.timer_Tick);
-            // 
-            // TimerFader
-            // 
-            this.TimerFader.Interval = 1;
-            this.TimerFader.Tick += new System.EventHandler(this.timerFader_Tick);
-            // 
             // HLedControl
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(9F, 20F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.Controls.Add(this.ledColorBox);
             this.Controls.Add(this.LebBox);
             this.Controls.Add(this.NameLabel);
             this.Controls.Add(this.ChannelLabel);
             this.Name = "HLedControl";
             this.Size = new System.Drawing.Size(133, 184);
             ((System.ComponentModel.ISupportInitialize)(this.LebBox)).EndInit();
-            ((System.ComponentModel.ISupportInitialize)(this.ledColorBox)).EndInit();
             this.ResumeLayout(false);
 
         }
@@ -124,8 +100,5 @@ namespace HLight
         public MetroFramework.Controls.MetroLabel ChannelLabel;
         public MetroFramework.Controls.MetroLabel NameLabel;
         public PictureBox LebBox;
-        private PictureBox ledColorBox;
-        private Timer timerLed;
-        public Timer TimerFader;
     }
 }

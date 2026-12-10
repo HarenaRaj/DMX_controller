@@ -1,17 +1,11 @@
-﻿using HLight.Context;
-using HLight.Models;
-using MySql.Data.MySqlClient;
+﻿using HLight.Models;
+using HLight.Services;
+using System.Linq;
 
 namespace HLight.Repositories
 {
     public sealed class UniverseRepository
     {
-        private HLightContext _context;
-        public UniverseRepository()
-        {
-            _context = HLightContext.GetInstance();
-        }
-
         private static UniverseRepository _instance;
 
         public static UniverseRepository GetInstance()
@@ -23,22 +17,14 @@ namespace HLight.Repositories
             return _instance;
         }
 
+        /// <summary>Univers demandé, ou le premier du show s'il n'existe pas (un seul univers géré pour l'instant).</summary>
         public Universe GetUniverseById(int id)
         {
-            
-            var command = new MySqlCommand($@"SELECT * FROM universe where id = {id}", _context.Connection);
-
-            var reader = command.ExecuteReader();
-            var universe = new Universe();
-
-            while (reader.Read())
-            {
-                universe.Id = reader.GetInt32("Id");
-                universe.Name = reader.GetString("name");
-            }
-            reader.Close();
-            
-            return universe;
+            var universes = ShowStore.Current.Document.Universes;
+            var universe = universes.FirstOrDefault(x => x.Id == id) ?? universes.FirstOrDefault();
+            return universe == null
+                ? new Universe { Id = id, Name = "Univers 1" }
+                : new Universe { Id = universe.Id, Name = universe.Name };
         }
     }
 }

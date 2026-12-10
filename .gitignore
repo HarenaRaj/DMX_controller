@@ -3,3 +3,6 @@ HLight/HLight/obj
 HLight/packages
 HLight/HLight/bin
 HLight/HLight/.vs
+
+# Configuration locale contenant des mots de passe (modèle : Database.example.config)
+HLight/HLight/Database.config

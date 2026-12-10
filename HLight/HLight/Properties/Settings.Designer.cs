@@ -26,5 +26,95 @@ namespace HLight.Properties
                 return defaultInstance;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Light")]
+        public string Theme
+        {
+            get
+            {
+                return ((string)(this["Theme"]));
+            }
+            set
+            {
+                this["Theme"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Blue")]
+        public string ColorStyle
+        {
+            get
+            {
+                return ((string)(this["ColorStyle"]));
+            }
+            set
+            {
+                this["ColorStyle"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string DmxLastPort
+        {
+            get
+            {
+                return ((string)(this["DmxLastPort"]));
+            }
+            set
+            {
+                this["DmxLastPort"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool DmxAutoConnect
+        {
+            get
+            {
+                return ((bool)(this["DmxAutoConnect"]));
+            }
+            set
+            {
+                this["DmxAutoConnect"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string LastShowFile
+        {
+            get
+            {
+                return ((string)(this["LastShowFile"]));
+            }
+            set
+            {
+                this["LastShowFile"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string PanelLayout
+        {
+            get
+            {
+                return ((string)(this["PanelLayout"]));
+            }
+            set
+            {
+                this["PanelLayout"] = value;
+            }
+        }
     }
 }

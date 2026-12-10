@@ -3,16 +3,22 @@ using HLight.Enums;
 using HLight.Forms;
 using HLight.Models;
 using HLight.Repositories;
+using HLight.Services;
+using MetroFramework;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
 using System.IO.Ports;
 using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
 
 namespace HLight
 {
-    public partial class ControlForm : MetroFramework.Forms.MetroForm
+    public partial class ControlForm : MetroFramework.Forms.MetroForm, IThemeable
     {
         private HChannelControl _channelControl;
 
@@ -69,71 +75,238 @@ namespace HLight
         private LedRepository _ledRepository;
         private GroupRepository _groupRepository;
         private Universe _universe;
-        private bool _ledIsMove = false;
-        private SerialPort _serialPort;
-        private byte[] _dmxData = new byte[5];
-        public ControlForm()
+
+        // Déplacement à la souris de toutes les LED sélectionnées ensemble
+        private HLedControl _dragLeader;
+        private Point _dragStartCursor;
+        private bool _isDraggingLeds;
+        private bool _dragLeaderWasSelected;
+        private HLedControl _clickedLed;     // LED cliquée, jusqu'au MouseUp
+        private bool _lastDragMoved;          // le dernier glisser a-t-il déplacé les LED
+        private Dictionary<HLedControl, Point> _dragOrigins;
+
+        private const int DmxBaudRate = 250000;
+        private DmxConnection _dmxConnection;
+        private readonly byte[] _dmxUniverse = new byte[DmxSender.UniverseSize];
+        // Horloge des fondus (crossfade) : TimerSerial fait avancer la sortie de toutes les LED
+        private readonly Stopwatch _outputClock = Stopwatch.StartNew();
+
+        // Commandes générales (Grand Master, Vitesse, Fondu, Blackout) et barre de statut
+        private HMasterPanel _masterPanel;
+        private HStatusBar _statusBar;
+
+        // Raccourcis clavier : touches enfoncées (ignore la répétition automatique)
+        // et flashs à relâcher quand la touche est relâchée
+        private readonly HashSet<Keys> _keysDown = new HashSet<Keys>();
+        private readonly Dictionary<Keys, Action> _keyFlashReleases = new Dictionary<Keys, Action>();
+
+        // Touches définies dans KeyboardShortcuts (affichées aussi sur les boutons et dans l'aide F1)
+        private static readonly Keys[] GroupKeys = KeyboardShortcuts.GroupKeys;
+        private static readonly Keys[] SceneKeys = KeyboardShortcuts.SceneKeys;
+        private static readonly Keys[] AnimationKeys = KeyboardShortcuts.AnimationKeys;
+        private const Keys BlackoutKey = KeyboardShortcuts.Blackout;
+        private const Keys PanicBlackoutKey = KeyboardShortcuts.PanicBlackout;
+        private const Keys GroupFlashKey = KeyboardShortcuts.GroupFlash;
+        private const Keys GroupOffKey = KeyboardShortcuts.GroupOff;
+
+        // Sélection rectangulaire (clic maintenu + glisser) dans UniversePanel
+        private bool _isRubberBandSelecting = false;
+        private bool _rubberBandMoved = false;
+        private Point _rubberBandStart;
+        private Rectangle _rubberBandRect = Rectangle.Empty;
+        private HashSet<HLedControl> _selectionBeforeRubberBand = new HashSet<HLedControl>();
+
+        // Menu Thème
+        private readonly Dictionary<MetroThemeStyle, ToolStripMenuItem> _themeMenuItems = new Dictionary<MetroThemeStyle, ToolStripMenuItem>();
+        private readonly Dictionary<MetroColorStyle, ToolStripMenuItem> _styleMenuItems = new Dictionary<MetroColorStyle, ToolStripMenuItem>();
+
+        public ControlForm() : this(null)
+        {
+        }
+
+        /// <param name="startupFile">Show à ouvrir (double-clic sur un fichier .hlight), ou null.</param>
+        public ControlForm(string startupFile)
         {
             InitializeComponent();
 
-            string[] ports = SerialPort.GetPortNames();
-            foreach (string port in ports)
-            {
-                ComComboBox.Items.Add(port);
-            }
-            if (ports.Length > 0)
-            {
-                ComComboBox.SelectedIndex = 0;
-            }
+            buildFileMenu();
+            buildEditMenu();
+            buildHelpMenu();
+            buildThemeMenu();
+            // Appliqué avant de créer les contrôles dynamiques : ceux ajoutés ensuite prennent le thème automatiquement
+            ThemeManager.Apply(this);
+            ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+            // Le focus ne reste que dans un champ de saisie cliqué (sinon il bloque les raccourcis)
+            FocusManager.ReleaseFocusOnClick(this);
+            // Au démarrage, aucun champ (ex. nom du 1er groupe) ne doit avoir le focus
+            this.Shown += (s, e) => FocusManager.ClearFocus(this);
+            this.FormClosed += (s, e) => ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
 
-            _dmxData[0] = 0;
-            for (int i = 1; i < _dmxData.Length; i++)
-            {
-                _dmxData[i] = 0;
-            }
+            buildMasterAndStatusBar();
+            setupEffects();
+            setupMainLights();
+            setupGroupMenu();
+            setupTempo();
+            applyMainHints();
+
+            _dmxConnection = new DmxConnection(this, DmxBaudRate);
+            _dmxConnection.StateChanged += DmxConnection_StateChanged;
+            _dmxConnection.PortsChanged += (s, e) => refreshPortList();
+            refreshPortList();
 
             this.KeyPreview = true;
+            // Fermeture : on coupe la liaison sans oublier la reconnexion automatique au prochain démarrage
+            this.FormClosed += (s, e) => _dmxConnection.Dispose();
+            // Fenêtre quittée pendant un flash : la touche relâchée ailleurs ne serait jamais vue
+            this.Deactivate += (s, e) => releaseAllFlashes();
 
-            _universe = UniverseRepository.GetInstance().GetUniverseById(1);
             _ledRepository = LedRepository.GetInstance();
             _storeLedRepository = StoreLedRepository.GetInstance();
-            _storeLeds = _storeLedRepository.GetStoreLeds();
-            _leds = _ledRepository.GetLedsByUniverseId(_universe.Id);
             _groupRepository = GroupRepository.GetInstance();
-            _groups = _groupRepository.GetGroups();
 
             _channelControl = new HChannelControl(_ledControls, _selectedLedControls, _groupControls);
-            _channelControl.Visible = false;
+            // Toujours affiché (message tant qu'aucune LED n'est sélectionnée)
+            _channelControl.Visible = true;
             _channelControl.Dock = DockStyle.Bottom;
             UniversePanel.Controls.Add(_channelControl);
 
-            foreach (var led in _storeLeds)
+            // Double buffering pour éviter le scintillement du rectangle de sélection
+            typeof(Panel).GetProperty("DoubleBuffered", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(UniversePanel, true, null);
+            UniversePanel.MouseDown += UniversePanel_MouseDown;
+            UniversePanel.MouseMove += UniversePanel_MouseMove;
+            UniversePanel.MouseUp += UniversePanel_MouseUp;
+            UniversePanel.Paint += UniversePanel_Paint;
+
+            // Panneaux redimensionnables et détachables (groupes, faders et couleur)
+            setupPanelLayout();
+
+            // Show : dernier fichier ouvert (ou celui passé en argument), sinon import MySQL ou show neuf
+            openStartupShow(startupFile);
+            loadShowUi();
+            startUndoHistory();
+            ShowStore.Current.DocumentReplaced += ShowStore_DocumentReplaced;
+            ShowStore.Current.StateChanged += ShowStore_StateChanged;
+            this.FormClosed += (s, e) =>
             {
-                var lebBox = new HStoreLedControl(led);
-                lebBox.Name = led.Name;
-                lebBox.Size = new Size(80, 120);
-                lebBox.Cursor = Cursors.Hand;
-                lebBox.MouseDown += this.ledBox_Click;
-                this.LedPanel.Controls.Add(lebBox);
+                ShowStore.Current.DocumentReplaced -= ShowStore_DocumentReplaced;
+                ShowStore.Current.StateChanged -= ShowStore_StateChanged;
+            };
+            this.FormClosing += ControlForm_FormClosing;
+            updateTitle();
+            startAutosave();
+
+            // Sortie (fondus + envoi DMX) calculée en continu, connectée ou non : l'aperçu reste juste
+            TimerSerial.Start();
+
+            // Dernier port utilisé : connexion dès qu'il est disponible
+            var rememberedPort = DmxConnection.RememberedPort;
+            if (rememberedPort != null)
+            {
+                selectPort(rememberedPort);
+                _dmxConnection.ConnectWhenAvailable(rememberedPort);
+            }
+        }
+
+        private void buildMasterAndStatusBar()
+        {
+            _masterPanel = new HMasterPanel { Dock = DockStyle.Right };
+            _masterPanel.SpeedBar.ChannelTrackBar.ValueChanged += (s, e) =>
+            {
+                foreach (var groupControl in _groupControls)
+                {
+                    groupControl.TimerSpeed.Interval = autoSceneInterval();
+                }
+            };
+            _masterPanel.FadeBar.ChannelTrackBar.ValueChanged += (s, e) =>
+            {
+                LiveOutput.FadeTimeMs = _masterPanel.FadeTimeMs;
+                foreach (var ledControl in _ledControls)
+                {
+                    ledControl.FadeTimeMs = LiveOutput.FadeTimeMs;
+                }
+            };
+            LiveOutput.FadeTimeMs = _masterPanel.FadeTimeMs;
+
+            _statusBar = new HStatusBar { Dock = DockStyle.Bottom };
+
+            // Ordre d'ancrage (du dernier au premier de la collection) : menu en haut, statut en bas
+            // sur toute la largeur, puis palette de LED à gauche, Master à droite, univers au centre
+            Controls.Add(_masterPanel);
+            Controls.Add(_statusBar);
+            Controls.SetChildIndex(_statusBar, Controls.GetChildIndex(MenuStrip));
+            Controls.SetChildIndex(_masterPanel, Controls.GetChildIndex(LedPanel));
+        }
+
+        /// <summary>Intervalle des scènes auto selon le fader Vitesse (vers le haut = plus rapide).</summary>
+        private int autoSceneInterval()
+        {
+            // Synchro tempo : un pas = la division choisie du temps (ControlForm.Tempo.cs)
+            if (LiveTempo.IsDriving) return LiveTempo.StepMs;
+            var trackBar = _masterPanel.SpeedBar.ChannelTrackBar;
+            return Math.Abs(trackBar.Value - trackBar.Maximum - trackBar.Minimum);
+        }
+
+        private void buildThemeMenu()
+        {
+            var themeMenu = new ToolStripMenuItem("Thème");
+
+            foreach (var theme in new[] { MetroThemeStyle.Light, MetroThemeStyle.Dark })
+            {
+                var item = new ToolStripMenuItem(ThemeManager.GetThemeName(theme));
+                item.Click += (s, e) => ThemeManager.SetTheme(theme);
+                _themeMenuItems[theme] = item;
+                themeMenu.DropDownItems.Add(item);
             }
 
-            foreach (var led in _leds)
-            {
-                insertLedInUniverseControl(led);
-            }
+            themeMenu.DropDownItems.Add(new ToolStripSeparator());
 
-            foreach (var group in _groups)
+            var colorMenu = new ToolStripMenuItem("Couleur d'accent");
+            foreach (var style in ThemeManager.AccentStyles)
             {
-                var groupLeds = _groupRepository.GetLedInGroup(group.Key);
-                if (groupLeds.Count > 0)
-                {
-                    var ledControls = _ledControls.Where(x => groupLeds.Any(g => g.Key == x.Led.Key)).ToList();
-                    insertGroupInGroupPanel(ledControls, group);
-                }
-                else
-                {
-                    insertGroupInGroupPanel(_selectedLedControls, group);
-                }
+                var item = new ToolStripMenuItem(ThemeManager.GetStyleName(style), createColorSwatch(style));
+                item.Click += (s, e) => ThemeManager.SetStyle(style);
+                _styleMenuItems[style] = item;
+                colorMenu.DropDownItems.Add(item);
+            }
+            themeMenu.DropDownItems.Add(colorMenu);
+
+            MenuStrip.Items.Insert(MenuStrip.Items.IndexOf(aProposToolStripMenuItem), themeMenu);
+        }
+
+        private static Image createColorSwatch(MetroColorStyle style)
+        {
+            var swatch = new Bitmap(16, 16);
+            using (var graphics = Graphics.FromImage(swatch))
+            using (var brush = new SolidBrush(MetroFramework.Drawing.MetroPaint.GetStyleColor(style)))
+            using (var pen = new Pen(Color.Gray))
+            {
+                graphics.FillRectangle(brush, 0, 0, 15, 15);
+                graphics.DrawRectangle(pen, 0, 0, 15, 15);
+            }
+            return swatch;
+        }
+
+        private void ThemeManager_ThemeChanged(object sender, EventArgs e)
+        {
+            SuspendLayout();
+            ThemeManager.Apply(this);
+            ResumeLayout();
+            Refresh();
+        }
+
+        public void ApplyTheme()
+        {
+            UniversePanel.BackColor = ThemeManager.Palette.Canvas;
+            PausePicture.Image = ThemeManager.Icon(AppImages.Pause);
+
+            foreach (var entry in _themeMenuItems)
+            {
+                entry.Value.Checked = entry.Key == ThemeManager.Theme;
+            }
+            foreach (var entry in _styleMenuItems)
+            {
+                entry.Value.Checked = entry.Key == ThemeManager.Style;
             }
         }
 
@@ -172,75 +345,191 @@ namespace HLight
         {
             var controlCount = this.UniversePanel.Controls.Count;
 
-            var newLedControl = new HLedControl(led, _channelControl.ChannelMasterDimmerBar);
+            var newLedControl = new HLedControl(led);
             newLedControl.Size = new Size(80, 120);
             newLedControl.Cursor = Cursors.Hand;
             newLedControl.Location = new Point(led.PositionX, led.PositionY);
-            newLedControl.MouseDown += NewLedControl_MouseDown;
-            newLedControl.MouseUp += NewLedControl_MouseUp;
-            newLedControl.Move += NewLedControl_Move;
-            ControlExtension.Draggable(newLedControl, true);
+            // La LED et ses enfants (labels, image) : cliquer n'importe où dessus permet de la prendre
+            hookLedMouse(newLedControl);
+            setLedHint(newLedControl);
 
             _ledControls.Add(newLedControl);
             this.UniversePanel.Controls.Add(newLedControl);
         }
 
-        private void NewLedControl_MouseUp(object sender, MouseEventArgs e)
+        private void hookLedMouse(Control control)
         {
-            var ledControl = (HLedControl)sender;
-            if (_ledIsMove)
+            control.MouseDown += NewLedControl_MouseDown;
+            control.MouseMove += NewLedControl_MouseMove;
+            control.MouseUp += NewLedControl_MouseUp;
+            // Capture perdue (Alt+Tab pendant le glisser...) : on termine proprement
+            control.MouseCaptureChanged += (s, e) => endLedDrag();
+            foreach (Control child in control.Controls)
             {
-                _ledIsMove= false;
-                _ledRepository.UpdatePosition(ledControl.Led.Key, ledControl.Location.X, ledControl.Location.Y);
+                hookLedMouse(child);
             }
         }
 
-        private void NewLedControl_Move(object sender, EventArgs e)
+        private static HLedControl findLedControl(object sender)
         {
-            _ledIsMove = true;
+            for (var control = sender as Control; control != null; control = control.Parent)
+            {
+                if (control is HLedControl ledControl) return ledControl;
+            }
+            return null;
+        }
+
+        private bool isCtrlDown()
+        {
+            return _ctrlPressed || (Control.ModifierKeys & Keys.Control) == Keys.Control;
         }
 
         private void NewLedControl_MouseDown(object sender, MouseEventArgs e)
         {
-            var ledControl = (HLedControl)sender;
-            var currentLed = _ledControls.Where(x => x.Led.Key == ledControl.Led.Key).FirstOrDefault();
-            if (_ctrlPressed && currentLed.IsSelected)
-            {
-                currentLed.SetSelected(false);
-            }
-            else
-            {
-                currentLed.SetSelected(true);
-            }
-            
+            var currentLed = findLedControl(sender);
+            if (currentLed == null) return;
+            var ctrl = isCtrlDown();
+
             if (e.Button == MouseButtons.Right)
             {
-                LedContextMenu.Show(ledControl, e.X, e.Y);
+                if (ctrl && currentLed.IsSelected)
+                {
+                    currentLed.SetSelected(false);
+                }
+                else
+                {
+                    currentLed.SetSelected(true);
+                }
+                LedContextMenu.Show((Control)sender, e.X, e.Y);
                 if (_selectedLedControls.Count < 2)
                 {
                     this.unselectOtherLeds(currentLed);
                 }
+                return;
             }
-            else
+            if (e.Button != MouseButtons.Left) return;
+
+            _dragLeaderWasSelected = currentLed.IsSelected;
+            _clickedLed = currentLed;
+            _lastDragMoved = false;
+            if (ctrl)
             {
-                if (!_ctrlPressed)
-                {
-                    this.unselectOtherLeds(currentLed);
-                }
-                initChannel();
-
-                if (_selectedLedControls.Count > 1)
-                {
-                    _channelControl.LedInfoPanel.Visible = false;
-                }
-                else
-                {
-                    _channelControl.LedInfoPanel.Visible = true;
-                }
-
-                _channelControl.Visible = true;
-                GroupParentPanel.Show();
+                // Ctrl + clic : ajoute / retire la LED de la sélection
+                currentLed.SetSelected(!currentLed.IsSelected);
             }
+            else if (!currentLed.IsSelected)
+            {
+                currentLed.SetSelected(true);
+                this.unselectOtherLeds(currentLed);
+            }
+            // LED déjà sélectionnée sans Ctrl : on garde toute la sélection pour pouvoir la déplacer.
+            // Si on relâche sans avoir bougé, seule cette LED reste sélectionnée (NewLedControl_MouseUp).
+
+            initChannel();
+            showChannelControl();
+
+            if (currentLed.IsSelected)
+            {
+                beginLedDrag(currentLed);
+            }
+        }
+
+        private void beginLedDrag(HLedControl leader)
+        {
+            _dragLeader = leader;
+            _dragStartCursor = Cursor.Position;
+            _isDraggingLeds = false;
+            _dragOrigins = _ledControls.Where(x => x.IsSelected).ToDictionary(x => x, x => x.Location);
+        }
+
+        private void NewLedControl_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_dragLeader == null || (Control.MouseButtons & MouseButtons.Left) == 0) return;
+
+            var dx = Cursor.Position.X - _dragStartCursor.X;
+            var dy = Cursor.Position.Y - _dragStartCursor.Y;
+
+            // Petit seuil : un simple clic ne déplace pas les LED
+            if (!_isDraggingLeds)
+            {
+                if (Math.Abs(dx) < SystemInformation.DragSize.Width
+                    && Math.Abs(dy) < SystemInformation.DragSize.Height) return;
+                _isDraggingLeds = true;
+            }
+
+            // Le lot reste entier dans la zone de l'univers (même écart entre les LED)
+            dx = clampDragOffset(dx, _dragOrigins.Values.Min(p => p.X),
+                _dragOrigins.Max(x => x.Value.X + x.Key.Width), UniversePanel.ClientSize.Width);
+            dy = clampDragOffset(dy, _dragOrigins.Values.Min(p => p.Y),
+                _dragOrigins.Max(x => x.Value.Y + x.Key.Height), UniversePanel.ClientSize.Height);
+
+            UniversePanel.SuspendLayout();
+            foreach (var origin in _dragOrigins)
+            {
+                origin.Key.Location = new Point(origin.Value.X + dx, origin.Value.Y + dy);
+            }
+            UniversePanel.ResumeLayout(false);
+            UniversePanel.Update();
+        }
+
+        private static int clampDragOffset(int offset, int minStart, int maxEnd, int limit)
+        {
+            var low = -minStart;
+            var high = limit - maxEnd;
+            // LED déjà hors zone (fenêtre réduite) : on ne bloque que le bord gauche / haut
+            if (high < low) high = Math.Max(low, offset);
+            return Math.Min(Math.Max(offset, low), high);
+        }
+
+        private void NewLedControl_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || _clickedLed == null) return;
+
+            var leader = _clickedLed;
+            _clickedLed = null;
+            endLedDrag();
+            // La fin du glisser a pu déjà avoir lieu (perte de capture avant le MouseUp)
+            var moved = _lastDragMoved;
+
+            // Clic simple sur une LED d'une sélection multiple : elle seule reste sélectionnée
+            if (!moved && _dragLeaderWasSelected && !isCtrlDown() && _ledControls.Count(x => x.IsSelected) > 1)
+            {
+                this.unselectOtherLeds(leader);
+                initChannel();
+                showChannelControl();
+            }
+        }
+
+        /// <summary>Fin du glisser : enregistre la position des LED déplacées.</summary>
+        private void endLedDrag()
+        {
+            if (_dragLeader == null) return;
+            var moved = _isDraggingLeds;
+            var origins = _dragOrigins;
+            _dragLeader = null;
+            _dragOrigins = null;
+            _isDraggingLeds = false;
+            _lastDragMoved = moved;
+
+            if (!moved || origins == null) return;
+            // Toutes les LED déplacées ensemble = une seule étape d'annulation
+            var description = origins.Count > 1 ? $"Déplacer {origins.Count} LED" : null;
+            using (ShowStore.Current.BeginChange(description))
+            {
+                foreach (var origin in origins)
+                {
+                    var ledControl = origin.Key;
+                    if (ledControl.IsDisposed || ledControl.Location == origin.Value) continue;
+                    _ledRepository.UpdatePosition(ledControl.Led.Key, ledControl.Location.X, ledControl.Location.Y);
+                }
+            }
+        }
+
+        private void showChannelControl()
+        {
+            _channelControl.LedInfoPanel.Visible = _selectedLedControls.Count == 1;
+            _channelControl.Visible = true;
+            GroupParentPanel.Show();
         }
 
         private void initChannel()
@@ -288,6 +577,10 @@ namespace HLight
 
             group.Id = this._groupRepository.InsertGroup(group);
             insertGroupInGroupPanel(_selectedLedControls, group);
+            // Le nouveau groupe devient le groupe actif
+            var newGroupControl = _groupControls.Last();
+            newGroupControl.SelectGroup(true);
+            GroupPanel.ScrollControlIntoView(newGroupControl);
         }
 
         private void insertGroupInGroupPanel(List<HLedControl> ledControls, Group group)
@@ -295,14 +588,15 @@ namespace HLight
             var groupPanel = new HGroupControl(group,
                 ledControls,
                 this._groupControls,
-                _channelControl.ChannelMasterDimmerBar,
-                _channelControl.ChannelMasterSpeedBar,
-                _channelControl.ChannelFaderBar);
+                _masterPanel.SpeedBar,
+                _masterPanel.FadeBar);
+            groupPanel.TimerSpeed.Interval = autoSceneInterval();
             groupPanel.GroupCommandPanel = this.GroupCommandPanel;
             groupPanel.NameGroupText.Text = group.Name;
             groupPanel.Group = group;
             this._groupControls.Add(groupPanel);
             this.GroupPanel.Controls.Add(groupPanel);
+            refreshGroupShortcuts();
         }
 
         private void setSelectedGroups(List<HLedControl> selectedLeds)
@@ -316,18 +610,132 @@ namespace HLight
         private void DeleteLedMenuItem_Click(object sender, EventArgs e)
         {
             _selectedLedControls = _ledControls.Where(x => x.IsSelected).ToList();
-            foreach (var ledControl in _selectedLedControls)
+            if (_selectedLedControls.Count == 0) return;
+
+            var question = _selectedLedControls.Count == 1
+                ? $"Supprimer la LED « {_selectedLedControls[0].Led.Name} » ?\nElle sera aussi retirée de ses groupes et de ses scènes."
+                : $"Supprimer les {_selectedLedControls.Count} LED sélectionnées ?\nElles seront aussi retirées de leurs groupes et de leurs scènes.";
+            if (!UserPrompts.ConfirmDelete(this, question)) return;
+
+            var deleted = _selectedLedControls.ToList();
+            var description = deleted.Count > 1 ? $"Supprimer {deleted.Count} LED" : null;
+            using (new DrawingFreeze(UniversePanel))
             {
-                UniversePanel.Controls.Remove(ledControl);
-                _ledRepository.DeleteLed(ledControl.Led.Key);
+                using (ShowStore.Current.BeginChange(description))
+                {
+                    foreach (var ledControl in deleted)
+                    {
+                        UniversePanel.Controls.Remove(ledControl);
+                        _ledControls.Remove(ledControl); // sinon la LED supprimée continue d'être envoyée en DMX
+                        _ledRepository.DeleteLed(ledControl.Led.Key);
+                    }
+                }
+                removeDeletedLedsFromGroups(deleted);
+                foreach (var ledControl in deleted)
+                {
+                    ledControl.Dispose();
+                }
+
+                // Le panneau des canaux montrait les LED supprimées
+                initChannel();
+                if (_selectedLedControls.Count == 0) _channelControl.LedInfoPanel.Visible = false;
             }
         }
 
         private void UniversePanel_Click(object sender, EventArgs e)
         {
+            // Le Click est aussi déclenché à la fin d'un glisser : ne pas effacer la sélection rectangulaire
+            if (_rubberBandMoved) return;
+
             foreach (var ledControl in _ledControls)
             {
                 ledControl.SetSelected(false);
+            }
+            // Panneau des faders : plus de LED pilotée
+            initChannel();
+            _channelControl.LedInfoPanel.Visible = false;
+        }
+
+        private void UniversePanel_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+
+            _isRubberBandSelecting = true;
+            _rubberBandMoved = false;
+            _rubberBandStart = e.Location;
+            _rubberBandRect = Rectangle.Empty;
+
+            // Avec Ctrl : on ajoute à la sélection existante
+            var addToSelection = (Control.ModifierKeys & Keys.Control) == Keys.Control;
+            _selectionBeforeRubberBand = addToSelection
+                ? new HashSet<HLedControl>(_ledControls.Where(x => x.IsSelected))
+                : new HashSet<HLedControl>();
+        }
+
+        private void UniversePanel_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isRubberBandSelecting) return;
+
+            var newRect = new Rectangle(
+                Math.Min(_rubberBandStart.X, e.X),
+                Math.Min(_rubberBandStart.Y, e.Y),
+                Math.Abs(e.X - _rubberBandStart.X),
+                Math.Abs(e.Y - _rubberBandStart.Y));
+
+            // Petit seuil pour ne pas confondre un simple clic avec un glisser
+            if (!_rubberBandMoved
+                && newRect.Width < SystemInformation.DragSize.Width
+                && newRect.Height < SystemInformation.DragSize.Height)
+            {
+                return;
+            }
+            _rubberBandMoved = true;
+
+            var invalidRect = Rectangle.Union(_rubberBandRect, newRect);
+            invalidRect.Inflate(2, 2);
+            _rubberBandRect = newRect;
+            UniversePanel.Invalidate(invalidRect);
+
+            foreach (var ledControl in UniversePanel.Controls.OfType<HLedControl>())
+            {
+                var selected = _selectionBeforeRubberBand.Contains(ledControl)
+                    || ledControl.Bounds.IntersectsWith(_rubberBandRect);
+                if (ledControl.IsSelected != selected)
+                {
+                    ledControl.SetSelected(selected);
+                }
+            }
+        }
+
+        private void UniversePanel_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (!_isRubberBandSelecting) return;
+            _isRubberBandSelecting = false;
+
+            if (!_rubberBandMoved) return;
+
+            var invalidRect = _rubberBandRect;
+            invalidRect.Inflate(2, 2);
+            _rubberBandRect = Rectangle.Empty;
+            UniversePanel.Invalidate(invalidRect);
+
+            initChannel();
+            if (_selectedLedControls.Count > 0)
+            {
+                showChannelControl();
+            }
+        }
+
+        private void UniversePanel_Paint(object sender, PaintEventArgs e)
+        {
+            if (!_isRubberBandSelecting || !_rubberBandMoved || _rubberBandRect.IsEmpty) return;
+
+            var accent = ThemeManager.Accent;
+            using (var brush = new SolidBrush(Color.FromArgb(50, accent)))
+            using (var pen = new Pen(accent) { DashStyle = DashStyle.Dash })
+            {
+                e.Graphics.FillRectangle(brush, _rubberBandRect);
+                e.Graphics.DrawRectangle(pen, _rubberBandRect);
             }
         }
 
@@ -336,7 +744,7 @@ namespace HLight
             GroupCommandPanel.Visible = false;
             foreach (var groupControl in _groupControls)
             {
-                groupControl.TimerAnimation.Stop();
+                groupControl.StopAnimation();
                 groupControl.PauseAutoScene();
             }
         }
@@ -346,109 +754,276 @@ namespace HLight
             if (e.Control)
             {
                 _ctrlPressed = true;
+                return;
             }
-            else
-            {
-                if (e.KeyCode == Keys.Space)
-                {
-                    PauseAllButton_Click(sender, e);
-                }
-                if (e.KeyCode == Keys.W)
-                {
-                    selectAllLeds();
-                }
-                if (_groupControls.Count > 0)
-                {
-                    if (e.KeyCode == Keys.D1 && _groupControls.Count > 0) _groupControls[0].SelectGroup(true);
-                    if (e.KeyCode == Keys.D2 && _groupControls.Count > 1) _groupControls[1].SelectGroup(true);
-                    if (e.KeyCode == Keys.D3 && _groupControls.Count > 2) _groupControls[2].SelectGroup(true);
-                    if (e.KeyCode == Keys.D4 && _groupControls.Count > 3) _groupControls[3].SelectGroup(true);
-                    if (e.KeyCode == Keys.D5 && _groupControls.Count > 4) _groupControls[4].SelectGroup(true);
-                    if (e.KeyCode == Keys.D6 && _groupControls.Count > 5) _groupControls[5].SelectGroup(true);
-                    if (e.KeyCode == Keys.D7 && _groupControls.Count > 6) _groupControls[6].SelectGroup(true);
-                    if (e.KeyCode == Keys.D8 && _groupControls.Count > 7) _groupControls[7].SelectGroup(true);
-                    if (e.KeyCode == Keys.D9 && _groupControls.Count > 8) _groupControls[8].SelectGroup(true);
-                    if (e.KeyCode == Keys.D0 && _groupControls.Count > 9) _groupControls[9].SelectGroup(true);
-                    var currentSelectedGroup = _groupControls.Where(x => x.IsSelected).FirstOrDefault();
-                    if (currentSelectedGroup != null)
-                    {
-                        var scenePageIndex = currentSelectedGroup.SceneTabControl.SelectedIndex;
-                        if (currentSelectedGroup.Group.ScenePages.Count > 0)
-                        {
-                            var scenePage = currentSelectedGroup.Group.ScenePages[scenePageIndex];
-                            if (e.KeyCode == Keys.A && scenePage.Scenes.Count > 0) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[0]);
-                            if (e.KeyCode == Keys.Z && scenePage.Scenes.Count > 1) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[1]);
-                            if (e.KeyCode == Keys.E && scenePage.Scenes.Count > 2) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[2]);
-                            if (e.KeyCode == Keys.R && scenePage.Scenes.Count > 3) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[3]);
-                            if (e.KeyCode == Keys.T && scenePage.Scenes.Count > 4) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[4]);
-                            if (e.KeyCode == Keys.Y && scenePage.Scenes.Count > 5) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[5]);
-                            if (e.KeyCode == Keys.U && scenePage.Scenes.Count > 6) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[6]);
-                            if (e.KeyCode == Keys.I && scenePage.Scenes.Count > 7) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[7]);
-                            if (e.KeyCode == Keys.O && scenePage.Scenes.Count > 8) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[8]);
-                            if (e.KeyCode == Keys.P && scenePage.Scenes.Count > 9) currentSelectedGroup.ChangeSceneChannel(scenePage.Scenes[9]);
-                        }
 
-                        if (currentSelectedGroup.Animations.Count > 0)
-                        {
-                            if (e.KeyCode == Keys.Q && currentSelectedGroup.Animations.Count > 0) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[0]);
-                            if (e.KeyCode == Keys.S && currentSelectedGroup.Animations.Count > 1) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[1]);
-                            if (e.KeyCode == Keys.D && currentSelectedGroup.Animations.Count > 2) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[2]);
-                            if (e.KeyCode == Keys.F && currentSelectedGroup.Animations.Count > 3) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[3]);
-                            if (e.KeyCode == Keys.G && currentSelectedGroup.Animations.Count > 4) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[4]);
-                            if (e.KeyCode == Keys.H && currentSelectedGroup.Animations.Count > 5) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[5]);
-                            if (e.KeyCode == Keys.J && currentSelectedGroup.Animations.Count > 6) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[6]);
-                            if (e.KeyCode == Keys.K && currentSelectedGroup.Animations.Count > 7) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[7]);
-                            if (e.KeyCode == Keys.L && currentSelectedGroup.Animations.Count > 8) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[8]);
-                            if (e.KeyCode == Keys.M && currentSelectedGroup.Animations.Count > 9) currentSelectedGroup.PlayPauseAnimation(currentSelectedGroup.Animations[9]);
-                        }
+            // Saisie en cours (nom de groupe, de LED, adresse...) : les lettres ne sont pas des raccourcis
+            if (isEditingText()) return;
+
+            // Touche maintenue : Windows répète KeyDown, on ne réagit qu'au premier appui
+            if (!_keysDown.Add(e.KeyCode)) return;
+
+            if (e.KeyCode == BlackoutKey)
+            {
+                LiveOutput.Blackout = !LiveOutput.Blackout;
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == PanicBlackoutKey)
+            {
+                LiveOutput.Blackout = true;
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == KeyboardShortcuts.PauseAll)
+            {
+                PauseAllButton_Click(sender, e);
+            }
+            if (e.KeyCode == KeyboardShortcuts.SelectAllLeds)
+            {
+                selectAllLeds();
+            }
+            // Enregistrement d'une animation : Entrée valide, Retour arrière retire le dernier pas
+            var capturingGroup = _groupControls.FirstOrDefault(x => x.IsCapturingAnimation);
+            if (capturingGroup != null && e.KeyCode == Keys.Enter && !e.Shift)
+            {
+                capturingGroup.ValidateAnimationCapture();
+                e.Handled = true;
+                return;
+            }
+            if (capturingGroup != null && e.KeyCode == Keys.Back)
+            {
+                capturingGroup.RemoveLastCaptureStep();
+                e.Handled = true;
+                return;
+            }
+            // Entrée : tap tempo, Maj+Entrée : synchro
+            if (handleTempoKey(e))
+            {
+                e.Handled = true;
+                return;
+            }
+            // F2 à F4, Page ↑ / ↓ : lumière principale
+            if (handleMainLightKey(e.KeyCode))
+            {
+                e.Handled = true;
+                return;
+            }
+            // F5 à F8 : effets, F9 : arrêter les effets
+            if (handleEffectKey(e.KeyCode))
+            {
+                e.Handled = true;
+                return;
+            }
+            if (_groupControls.Count == 0) return;
+
+            var groupIndex = Array.IndexOf(GroupKeys, e.KeyCode);
+            if (groupIndex >= 0 && groupIndex < _groupControls.Count)
+            {
+                _groupControls[groupIndex].SelectGroup(true);
+                // Le groupe choisi au clavier peut être hors de la zone visible
+                GroupPanel.ScrollControlIntoView(_groupControls[groupIndex]);
+            }
+
+            // Maj + C : éteindre tous les groupes
+            if (e.KeyCode == GroupOffKey && e.Shift)
+            {
+                turnOffAllGroups();
+                return;
+            }
+
+            var currentSelectedGroup = _groupControls.FirstOrDefault(x => x.IsSelected);
+            if (currentSelectedGroup == null)
+            {
+                if (e.KeyCode == GroupOffKey || e.KeyCode == GroupFlashKey)
+                {
+                    StatusNotifier.Show($"Sélectionnez d'abord un groupe (touches {KeyboardShortcuts.KeyName(GroupKeys[0])} à {KeyboardShortcuts.KeyName(GroupKeys[GroupKeys.Length - 1])}) · Maj+{KeyboardShortcuts.KeyName(GroupOffKey)} : éteindre tous les groupes", isError: true);
+                }
+                return;
+            }
+
+            if (e.KeyCode == GroupFlashKey)
+            {
+                currentSelectedGroup.BeginGroupFlash();
+                _keyFlashReleases[e.KeyCode] = currentSelectedGroup.EndGroupFlash;
+                return;
+            }
+            if (e.KeyCode == GroupOffKey)
+            {
+                currentSelectedGroup.TurnOff();
+                StatusNotifier.Show($"Groupe « {currentSelectedGroup.Group.Name} » éteint");
+                return;
+            }
+
+            var sceneIndex = Array.IndexOf(SceneKeys, e.KeyCode);
+            if (sceneIndex >= 0)
+            {
+                var selectedTabName = currentSelectedGroup.SceneTabControl.SelectedTab.Name;
+                var scenePage = currentSelectedGroup.Group.ScenePages.FirstOrDefault(x => x.Name == selectedTabName);
+                if (scenePage != null && sceneIndex < scenePage.Scenes.Count)
+                {
+                    var scene = scenePage.Scenes[sceneIndex];
+                    if (e.Shift)
+                    {
+                        // Maj + touche de scène : flash tant que la touche est maintenue
+                        currentSelectedGroup.BeginSceneFlash(scene);
+                        _keyFlashReleases[e.KeyCode] = () => currentSelectedGroup.EndSceneFlash(scene);
+                    }
+                    else
+                    {
+                        // Ajoutée aussi à l'animation si un enregistrement est en cours
+                        currentSelectedGroup.TriggerScene(scene);
                     }
                 }
+                return;
+            }
 
+            var animationIndex = Array.IndexOf(AnimationKeys, e.KeyCode);
+            if (animationIndex >= 0 && animationIndex < currentSelectedGroup.Animations.Count)
+            {
+                // Toujours depuis le pas 1, avec la vitesse et le fondu par défaut
+                currentSelectedGroup.PlayAnimation(currentSelectedGroup.Animations[animationIndex]);
             }
         }
 
         private void ControlForm_KeyUp(object sender, KeyEventArgs e)
         {
+            _keysDown.Remove(e.KeyCode);
+
+            if (_keyFlashReleases.TryGetValue(e.KeyCode, out var release))
+            {
+                _keyFlashReleases.Remove(e.KeyCode);
+                release();
+            }
+
             if (_ctrlPressed)
             {
                 _ctrlPressed = false;
             }
         }
 
-        private void ComButton_Click(object sender, EventArgs e)
+        private void releaseAllFlashes()
         {
-            if (_serialPort == null || !_serialPort.IsOpen)
+            _keyFlashReleases.Clear();
+            _keysDown.Clear();
+            foreach (var groupControl in _groupControls)
             {
-                if (ComComboBox.SelectedItem == null)
-                {
-                    MessageBox.Show("Veuillez connecter l'interface DMX");
-                }
-                else
-                {
-                    string portName = ComComboBox.SelectedItem.ToString() ;
-                    int baudRate = 250000;
-                    _serialPort = new SerialPort(portName, baudRate);
-                    _serialPort.Open();
-                    ComButton.Text = "Se Déconnecter";
-                    TimerSerial.Start();
-                    MessageBox.Show($"Port \"{portName}\" connecté");
-                }
+                groupControl.EndAllFlashes();
             }
-            else
+            foreach (var ledControl in _ledControls)
             {
-                _serialPort.Close();
-                TimerSerial.Stop();
-                ComButton.Text = "Se Connecter";
+                ledControl.EndAllFlashes();
             }
         }
 
+        private bool isEditingText()
+        {
+            // Fenêtre principale ou panneau détaché (ControlForm.Layout.cs)
+            var focused = focusedControlAnywhere();
+            return focused is TextBoxBase || focused is UpDownBase;
+        }
+
+        private static Control findFocusedControl(Control parent)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                if (child.Focused) return child;
+                if (child.ContainsFocus) return findFocusedControl(child) ?? child;
+            }
+            return null;
+        }
+
+        private void ComButton_Click(object sender, EventArgs e)
+        {
+            if (_dmxConnection.State != DmxConnectionState.Disconnected)
+            {
+                // Connecté, ou en attente de reconnexion (bouton « Annuler »)
+                _dmxConnection.Disconnect();
+                return;
+            }
+
+            if (ComComboBox.SelectedItem == null)
+            {
+                StatusNotifier.Show("Aucun port COM disponible : branchez l'interface DMX (Arduino)", isError: true);
+                return;
+            }
+
+            _dmxConnection.Connect(ComComboBox.SelectedItem.ToString());
+        }
+
+        private void DmxConnection_StateChanged(object sender, EventArgs e)
+        {
+            switch (_dmxConnection.State)
+            {
+                case DmxConnectionState.Connected:
+                    ComButton.Text = "Se déconnecter";
+                    selectPort(_dmxConnection.PortName);
+                    break;
+                case DmxConnectionState.Reconnecting:
+                    ComButton.Text = "Annuler";
+                    break;
+                default:
+                    ComButton.Text = "Se connecter";
+                    break;
+            }
+            ComComboBox.Enabled = _dmxConnection.State == DmxConnectionState.Disconnected;
+            _statusBar.SetDmxState(_dmxConnection.State, _dmxConnection.PortName);
+            StatusNotifier.Show(_dmxConnection.StatusMessage, _dmxConnection.StatusIsError);
+        }
+
+        /// <summary>Met à jour la liste des ports (Arduino branché / débranché) en gardant la sélection.</summary>
+        private void refreshPortList()
+        {
+            var selected = ComComboBox.SelectedItem as string;
+            ComComboBox.BeginUpdate();
+            ComComboBox.Items.Clear();
+            foreach (var port in _dmxConnection.AvailablePorts)
+            {
+                ComComboBox.Items.Add(port);
+            }
+            ComComboBox.EndUpdate();
+
+            if (selected == null || !selectPort(selected))
+            {
+                if (ComComboBox.Items.Count > 0) ComComboBox.SelectedIndex = 0;
+            }
+        }
+
+        private bool selectPort(string portName)
+        {
+            var index = ComComboBox.Items.IndexOf(portName);
+            if (index < 0) return false;
+            ComComboBox.SelectedIndex = index;
+            return true;
+        }
+
+        /// <summary>
+        /// Boucle de sortie (25 ms) : fait avancer les fondus de chaque LED, puis envoie l'univers DMX
+        /// si l'interface est connectée.
+        /// </summary>
         private void TimerSerial_Tick(object sender, EventArgs e)
         {
-            if (_serialPort.IsOpen)
+            var now = _outputClock.ElapsedMilliseconds;
+            // Tempo : pas des scènes auto et animations calés sur la musique
+            LiveTempo.Update(now);
+            // Effets (chenillard, arc-en-ciel...) posés par-dessus la sortie des LED
+            LiveEffects.Apply(now);
+            // Lumière principale (au-dessus des effets) : suit la liste des LED du show
+            LiveMainLights.Apply(_ledControls, ShowStore.Current.Document.MainLights, now);
+            foreach (var ledControl in _ledControls)
             {
-                var output = String.Concat(_ledControls.OrderBy(x => x.Led.ChannelBegin).Select(x => x.GetOutputString()).ToList());
-                _serialPort.WriteLine(output);
+                ledControl.UpdateOutput(now);
             }
+
+            if (_dmxConnection.State != DmxConnectionState.Connected) return;
+
+            // Univers DMX construit à partir de l'adresse (ChannelBegin) de chaque LED
+            Array.Clear(_dmxUniverse, 0, _dmxUniverse.Length);
+            foreach (var ledControl in _ledControls)
+            {
+                ledControl.WriteDmx(_dmxUniverse);
+            }
+            _dmxConnection.Update(_dmxUniverse);
         }
     }
 }

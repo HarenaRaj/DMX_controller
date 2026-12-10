@@ -1,6 +1,7 @@
 ﻿using HLight.Controls;
 using HLight.Enums;
 using HLight.Repositories;
+using HLight.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,21 +15,45 @@ namespace HLight.Forms
         public List<HLedControl> SelectedLedControls { get; set; }
         public List<HGroupControl> GroupControls { get; set; }
 
-        public HTrackBar ChannelMasterDimmerBar { get; set; }
-        public HTrackBar ChannelMasterSpeedBar { get; set; }
-        public HTrackBar ChannelFaderBar { get; set; }
+        // Position du premier fader de canal (Grand Master, Vitesse et Fondu sont dans HMasterPanel)
+        private const int FirstChannelBarX = 25;
+
+        private const int ChannelBarSpacing = 80;
+        private const int ChannelBarTop = 55;
 
         private List<HTrackBar> _channelBars;
 
-        private HTrackBar _channelBar;
+        // Roue de couleur (LED RVB), à droite des faders
+        private HColorPicker _colorPicker;
+
+        // Faders mis à jour par le programme : ne pas renvoyer la valeur aux LED
+        private bool _updatingBars;
 
         private LedRepository _ledRepository;
+
+        // Aucune LED sélectionnée : le panneau reste affiché avec ce message
+        private Label _emptyLabel;
 
         public HChannelControl()
         {
             InitializeComponent();
             _channelBars = new List<HTrackBar>();
             _ledRepository = LedRepository.GetInstance();
+
+            _colorPicker = new HColorPicker { Visible = false };
+            _colorPicker.ColorPicked += ColorPicker_ColorPicked;
+            Controls.Add(_colorPicker);
+
+            _emptyLabel = new Label
+            {
+                AutoSize = true,
+                Location = new System.Drawing.Point(FirstChannelBarX, ChannelBarTop),
+                Font = new System.Drawing.Font("Segoe UI", 11F),
+                Text = "Sélectionnez une ou plusieurs LED pour régler leurs canaux et leur couleur.\n" +
+                       "Clic : une LED · Ctrl+clic : en ajouter · W : toutes",
+                Visible = false
+            };
+            Controls.Add(_emptyLabel);
         }
 
         public HChannelControl(List<HLedControl> ledControls, 
@@ -36,68 +61,13 @@ namespace HLight.Forms
             List<HGroupControl> groupControls) : this()
         {
             Init(ledControls, selectedLedControls, groupControls);
-            HTrackBar channelMasterDimmerBar = new HTrackBar();
-            channelMasterDimmerBar.Location = new System.Drawing.Point(25, 55);
-            channelMasterDimmerBar.Name = ChannelType.MasterDimmer.ToString();
-            channelMasterDimmerBar.AutoSize = false;
-            channelMasterDimmerBar.ChannelLabel.Text = ChanneTypeString.GetString(ChannelType.MasterDimmer);
-            channelMasterDimmerBar.Type = ChannelType.MasterDimmer;
-            channelMasterDimmerBar.ChannelTrackBar.Value = 255;
-            channelMasterDimmerBar.ChannelTrackBar.LargeChange = 15;
-            channelMasterDimmerBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelMasterDimmerTrackBar_ValueChanged);
-
-            HTrackBar channelMasterSpeedBar = new HTrackBar();
-            channelMasterSpeedBar.Location = new System.Drawing.Point(105, 55);
-            channelMasterSpeedBar.Name = ChannelType.MasterDimmer.ToString();
-            channelMasterSpeedBar.AutoSize = false;
-            channelMasterSpeedBar.ChannelLabel.Text = ChanneTypeString.GetString(ChannelType.MasterSpeed);
-            channelMasterSpeedBar.Type = ChannelType.MasterSpeed;
-            channelMasterSpeedBar.ChannelTrackBar.Maximum = 5000;
-            channelMasterSpeedBar.ChannelTrackBar.Minimum = 100;
-            channelMasterSpeedBar.ChannelTrackBar.LargeChange = 15;
-            channelMasterSpeedBar.ChannelTrackBar.Value = channelMasterSpeedBar.ChannelTrackBar.Maximum;
-            channelMasterSpeedBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelMasterSpeedTrackBar_ValueChanged);
-
-            HTrackBar channelFaderBar = new HTrackBar();
-            channelFaderBar.Location = new System.Drawing.Point(185, 55);
-            channelFaderBar.Name = ChannelType.Fader.ToString();
-            channelFaderBar.AutoSize = false;
-            channelFaderBar.ChannelLabel.Text = ChanneTypeString.GetString(ChannelType.Fader);
-            channelFaderBar.Type = ChannelType.Fader;
-            channelFaderBar.ChannelTrackBar.Maximum = 100;
-            channelFaderBar.ChannelTrackBar.Minimum = 1;
-            channelFaderBar.ChannelTrackBar.LargeChange = 15;
-            channelFaderBar.ChannelTrackBar.Value = channelFaderBar.ChannelTrackBar.Minimum;
-            channelFaderBar.ChannelTrackBar.RightToLeft = RightToLeft.Yes;
-            channelFaderBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelFaderTrackBar_ValueChanged);
-
-            ChannelMasterDimmerBar = channelMasterDimmerBar;
-            ChannelMasterSpeedBar = channelMasterSpeedBar;
-            ChannelFaderBar = channelFaderBar;
-
-            this.Controls.Add(channelMasterDimmerBar);
-            this.Controls.Add(channelMasterSpeedBar);
-            this.Controls.Add(channelFaderBar);
         }
 
-        private void ChannelFaderTrackBar_ValueChanged(object sender, EventArgs e)
-        {
-            var channel = (TrackBar)sender;
-            foreach (var ledControl in LedControls)
-            {
-                ledControl.TimerFader.Interval = channel.Value;
-            }
-        }
-
-        private void ChannelMasterSpeedTrackBar_ValueChanged(object sender, EventArgs e)
-        {
-            var channel = (TrackBar)sender;
-            foreach (var groupControl in GroupControls)
-            {
-                groupControl.TimerSpeed.Interval = Math.Abs(channel.Value - channel.Maximum - channel.Minimum);
-            }
-        }
-
+        /// <summary>
+        /// Affiche les faders des LED sélectionnées (ceux de la dernière sélectionnée) et leurs valeurs.
+        /// Sélectionner des LED ne modifie pas leurs valeurs : auparavant, les faders recopiaient
+        /// la dernière LED sur toutes les autres.
+        /// </summary>
         public void Init(List<HLedControl> ledControls, List<HLedControl> selectedLedControls, List<HGroupControl> groupControls)
         {
             SelectedLedControls = selectedLedControls;
@@ -109,75 +79,135 @@ namespace HLight.Forms
                 NameText.Text = selectedLedControls.First().Led.Name;
             }
 
-            if (selectedLedControls.Count > 0)
+            _emptyLabel.Visible = selectedLedControls.Count == 0;
+            if (selectedLedControls.Count == 0)
             {
-                for (int i = 0; i < SelectedLedControls.Last().Led.Channels.Count; i++)
+                // Les faders d'une sélection précédente ne doivent plus rien piloter
+                _colorPicker.Visible = false;
+                foreach (var bar in _channelBars) bar.Visible = false;
+                LedInfoPanel.Visible = false;
+                _emptyLabel.ForeColor = ThemeManager.Palette.MutedText;
+                return;
+            }
+
+            var reference = SelectedLedControls.Last().Led;
+            _updatingBars = true;
+            try
+            {
+                var shown = new HashSet<ChannelType>();
+                for (int i = 0; i < reference.Channels.Count; i++)
                 {
-                    _channelBar = _channelBars.FirstOrDefault(x => x.Type == LedControls.Last().Led.Channels[i].Type);
-                    if (_channelBar == null)
+                    var channel = reference.Channels[i];
+                    var bar = _channelBars.FirstOrDefault(x => x.Type == channel.Type);
+                    if (bar == null)
                     {
-                        _channelBar = new HTrackBar();
+                        bar = new HTrackBar();
+                        bar.AutoSize = false;
+                        bar.Name = channel.Type.ToString();
+                        bar.Type = channel.Type;
+                        bar.ChannelLabel.Text = ChanneTypeString.GetString(channel.Type);
+                        bar.ChannelTrackBar.LargeChange = 15;
+                        // Abonné une seule fois (auparavant à chaque sélection : traitement répété N fois)
+                        bar.ChannelTrackBar.ValueChanged += ChannelTrackBar_ValueChanged;
+                        _channelBars.Add(bar);
+                        this.Controls.Add(bar);
                     }
 
-                    _channelBar.Location = new System.Drawing.Point(310 + (80 * i), 55);
-                    _channelBar.Name = SelectedLedControls.Last().Led.Channels[i].Type.ToString();
-                    _channelBar.AutoSize = false;
-                    _channelBar.ChannelTrackBar.LargeChange = 15;
-                    _channelBar.ChannelLabel.Text = ChanneTypeString.GetString(SelectedLedControls.Last().Led.Channels[i].Type);
-                    _channelBar.Type = SelectedLedControls.Last().Led.Channels[i].Type;
-                    _channelBar.Id = SelectedLedControls.Last().Led.Key;
-                    _channelBar.ChannelTrackBar.ValueChanged += new EventHandler(ChannelTrackBar_ValueChanged);
+                    bar.Location = new System.Drawing.Point(FirstChannelBarX + (ChannelBarSpacing * i), ChannelBarTop);
+                    bar.Id = reference.Key;
+                    var trackBar = bar.ChannelTrackBar;
+                    trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, channel.Value));
+                    bar.Visible = true;
+                    shown.Add(channel.Type);
+                }
+                // Faders d'un autre modèle de projecteur sélectionné auparavant
+                foreach (var bar in _channelBars)
+                {
+                    if (!shown.Contains(bar.Type)) bar.Visible = false;
+                }
 
-                    switch (_channelBar.Type)
-                    {
-                        case ChannelType.Dimmer:
-                            _channelBar.ChannelTrackBar.Value = SelectedLedControls.Last().Led.Channels
-                                .Where(x => x.Type == ChannelType.Dimmer).FirstOrDefault().Value;
-                            break;
-                        case ChannelType.Red:
-                            _channelBar.ChannelTrackBar.Value = SelectedLedControls.Last().Led.Channels
-                                .Where(x => x.Type == ChannelType.Red).FirstOrDefault().Value;
-                            break;
-                        case ChannelType.Green:
-                            _channelBar.ChannelTrackBar.Value = SelectedLedControls.Last().Led.Channels
-                                .Where(x => x.Type == ChannelType.Green).FirstOrDefault().Value;
-                            break;
-                        case ChannelType.Blue:
-                            _channelBar.ChannelTrackBar.Value = SelectedLedControls.Last().Led.Channels
-                                .Where(x => x.Type == ChannelType.Blue).FirstOrDefault().Value;
-                            break;
-                    }
-
-                    if (!_channelBars.Any(x => x.Type == _channelBar.Type))
-                    {
-                        _channelBars.Add(_channelBar);
-                        this.Controls.Add(_channelBar);
-                    }
+                // Roue de couleur : seulement si toutes les LED sélectionnées ont Rouge, Vert et Bleu
+                var hasColor = SelectedLedControls.All(x => hasChannel(x, ChannelType.Red)
+                    && hasChannel(x, ChannelType.Green) && hasChannel(x, ChannelType.Blue));
+                _colorPicker.Visible = hasColor;
+                _colorPicker.Location = new System.Drawing.Point(
+                    FirstChannelBarX + ChannelBarSpacing * reference.Channels.Count + 50, ChannelBarTop);
+                if (hasColor)
+                {
+                    _colorPicker.Color = colorOf(SelectedLedControls.Last());
                 }
             }
-        }
-
-        private void ChannelMasterDimmerTrackBar_ValueChanged(object sender, EventArgs e)
-        {
-            var masterDimmerValue = ((TrackBar)sender).Value;
-            foreach (var ledControl in LedControls)
+            finally
             {
-                var dimmer = ledControl.Led.Channels.Where(x => x.Type == ChannelType.Dimmer).FirstOrDefault();
-                dimmer.Value = masterDimmerValue;
+                _updatingBars = false;
             }
-            var channelDimmerBar = _channelBars.Where(x => x.Type == ChannelType.Dimmer).FirstOrDefault();
-            channelDimmerBar.ChannelTrackBar.Value = masterDimmerValue;
         }
 
         private void ChannelTrackBar_ValueChanged(object sender, EventArgs e)
         {
+            if (_updatingBars) return;
             var trackBar = (TrackBar)sender;
-            var type = ((HTrackBar)((TrackBar)sender).Parent).Type;
+            var type = ((HTrackBar)trackBar.Parent).Type;
             foreach (var ledControl in SelectedLedControls)
             {
-                var channel = ledControl.Led.Channels.Where(x => x.Type == type).FirstOrDefault();
-                channel.Value = trackBar.Value;
+                var channel = ledControl.Led.Channels.FirstOrDefault(x => x.Type == type);
+                if (channel != null) channel.Value = trackBar.Value;
             }
+
+            if (_colorPicker.Visible && SelectedLedControls.Count > 0
+                && (type == ChannelType.Red || type == ChannelType.Green || type == ChannelType.Blue))
+            {
+                _colorPicker.Color = colorOf(SelectedLedControls.Last());
+            }
+        }
+
+        /// <summary>Couleur choisie : appliquée à toutes les LED sélectionnées, faders mis à jour.</summary>
+        private void ColorPicker_ColorPicked(System.Drawing.Color color)
+        {
+            foreach (var ledControl in SelectedLedControls)
+            {
+                setChannel(ledControl, ChannelType.Red, color.R);
+                setChannel(ledControl, ChannelType.Green, color.G);
+                setChannel(ledControl, ChannelType.Blue, color.B);
+            }
+
+            _updatingBars = true;
+            try
+            {
+                setBar(ChannelType.Red, color.R);
+                setBar(ChannelType.Green, color.G);
+                setBar(ChannelType.Blue, color.B);
+            }
+            finally
+            {
+                _updatingBars = false;
+            }
+        }
+
+        private void setBar(ChannelType type, int value)
+        {
+            var bar = _channelBars.FirstOrDefault(x => x.Type == type);
+            if (bar == null) return;
+            var trackBar = bar.ChannelTrackBar;
+            trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, value));
+        }
+
+        private static void setChannel(HLedControl ledControl, ChannelType type, int value)
+        {
+            var channel = ledControl.Led.Channels.FirstOrDefault(x => x.Type == type);
+            if (channel != null) channel.Value = value;
+        }
+
+        private static bool hasChannel(HLedControl ledControl, ChannelType type)
+        {
+            return ledControl.Led.Channels.Any(x => x.Type == type);
+        }
+
+        private static System.Drawing.Color colorOf(HLedControl ledControl)
+        {
+            int value(ChannelType type) => Math.Max(0, Math.Min(255,
+                ledControl.Led.Channels.FirstOrDefault(x => x.Type == type)?.Value ?? 0));
+            return System.Drawing.Color.FromArgb(value(ChannelType.Red), value(ChannelType.Green), value(ChannelType.Blue));
         }
 
         private void NameText_TextChanged(object sender, System.EventArgs e)
@@ -199,6 +229,7 @@ namespace HLight.Forms
 
         private void ChannelNumeric_ValueChanged(object sender, EventArgs e)
         {
+            if (SelectedLedControls == null || SelectedLedControls.Count != 1) return;
             _ledRepository.UpdateChannelNumber(SelectedLedControls[0].Led.Key, (int)ChannelNumeric.Value);
         }
     }
