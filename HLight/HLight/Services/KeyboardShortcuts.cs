@@ -18,6 +18,9 @@ namespace HLight.Services
         public static Keys[] ColorKeys => SceneKeys;
         public static Keys[] LyreKeys => AnimationKeys;
 
+        // Animations globales : Ctrl + chiffre (1 à 0)
+        public static Keys[] GlobalAnimationKeys => GroupKeys;
+
         public const Keys Help = Keys.F1;
         public const Keys Blackout = Keys.B;
         public const Keys PanicBlackout = Keys.Escape;
@@ -115,6 +118,10 @@ namespace HLight.Services
                 new Entry(KeyName(GroupOff), "Éteindre le groupe sélectionné (bouton OFF)"),
                 new Entry("Maj+" + KeyName(GroupOff), "Éteindre tous les groupes"),
                 new Entry(KeyName(PauseAll), "Suspendre animations et lectures auto")),
+            new Section("Animations globales (bande au-dessus des faders)",
+                new Entry("Ctrl+" + keys(GlobalAnimationKeys), "Rappeler l'animation globale 1 à 10 : tous les groupes et les deux tempos d'un coup"),
+                new Entry("Double-clic", "Sur une animation globale : la renommer"),
+                new Entry("Clic droit", "Sur une animation globale : remplacer par l'état actuel, déplacer, supprimer")),
             new Section("Scènes et animations du groupe sélectionné",
                 new Entry(keys(SceneKeys), "Scène 1 à 10 de la page affichée (arrête l'animation, la lecture auto et les effets du groupe)"),
                 new Entry("Maj+" + KeyName(SceneKeys[0]), "Maintenir : flash de la scène"),

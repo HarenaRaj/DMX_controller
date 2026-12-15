@@ -15,17 +15,26 @@ namespace HLight.Services
 
         private static TempoClock _target;
 
-        /// <summary>Horloge réglée par le tap, la synchro et le panneau TEMPO.</summary>
+        /// <summary>Horloge réglée par le tap, la synchro et le panneau TEMPO (clic dans une partie de groupe).</summary>
         public static TempoClock Target
         {
             get { return _target ?? Colors; }
-            set
-            {
-                var clock = value ?? Colors;
-                if (clock == Target) return;
-                _target = clock;
-                TargetChanged?.Invoke(null, EventArgs.Empty);
-            }
+            set { SetTarget(value, all: false); }
+        }
+
+        /// <summary>
+        /// Horloge choisie depuis le panneau TEMPO (titre Couleurs ⇄ Lyres) : le tap vaut pour toutes les
+        /// animations en cours de cette horloge, pas seulement la partie active du groupe sélectionné.
+        /// </summary>
+        public static bool TargetsAll { get; private set; }
+
+        public static void SetTarget(TempoClock clock, bool all)
+        {
+            clock = clock ?? Colors;
+            if (clock == Target && all == TargetsAll) return;
+            _target = clock;
+            TargetsAll = all;
+            TargetChanged?.Invoke(null, EventArgs.Empty);
         }
 
         /// <summary>Le tap vise une autre horloge (partie Couleurs ↔ Lyres).</summary>

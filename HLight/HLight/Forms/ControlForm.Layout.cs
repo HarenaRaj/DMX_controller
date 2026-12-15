@@ -37,14 +37,16 @@ namespace HLight
 
         private DockablePanel _groupsDock;
         private DockablePanel _channelDock;
+        private DockablePanel _globalDock;
         private bool _layoutLoaded;
 
-        private IEnumerable<DockablePanel> dockablePanels() => new[] { _groupsDock, _channelDock };
+        private IEnumerable<DockablePanel> dockablePanels() => new[] { _groupsDock, _globalDock, _channelDock };
 
         private void setupPanelLayout()
         {
             _groupsDock = createDockable("groups", "Groupes", GroupParentPanel, DockStyle.Right, 300);
             _channelDock = createDockable("channel", "Faders et couleur", _channelControl, DockStyle.Bottom, 120);
+            _globalDock = createDockable("global", "Animations globales", _globalAnimationsPanel, DockStyle.Bottom, 70);
             arrangeDocking();
             buildViewMenu();
             loadPanelLayout();
@@ -111,12 +113,18 @@ namespace HLight
 
         /// <summary>
         /// Ordre d'ancrage dans l'univers (l'index 0 est ancré en dernier) : faders en bas sur toute
-        /// la largeur, leur poignée, puis les groupes à droite et leur poignée. Index bas = au-dessus
-        /// des LED, qui restent dessous quand on les glisse.
+        /// la largeur, leur poignée, les animations globales au-dessus (toute la largeur aussi), leur poignée,
+        /// puis les groupes à droite et leur poignée. Index bas = au-dessus des LED, qui restent dessous
+        /// quand on les glisse.
         /// </summary>
         private void arrangeDocking()
         {
-            var order = new Control[] { _groupsDock.Splitter, GroupParentPanel, _channelDock.Splitter, _channelControl };
+            var order = new Control[]
+            {
+                _groupsDock.Splitter, GroupParentPanel,
+                _globalDock.Splitter, _globalAnimationsPanel,
+                _channelDock.Splitter, _channelControl
+            };
             var index = 0;
             foreach (var control in order.Where(x => x.Parent == UniversePanel))
             {

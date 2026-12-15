@@ -31,8 +31,9 @@ namespace HLight.Controls
         private void LiveTempo_Changed(object sender, EventArgs e)
         {
             if (IsDisposed || sender != Tempo) return;
-            // Tap, BPM, division ou synchro réglés pour cette partie : son animation suit le tempo
-            if (isMasterTarget)
+            // Tap, BPM, division ou synchro réglés pour cette partie (ou, depuis le panneau TEMPO, pour toutes
+            // les animations de cette horloge) : son animation suit le tempo
+            if (isMasterTarget || (LiveTempo.TargetsAll && LiveTempo.Target == Tempo && isAnimationActive))
             {
                 _followsTempo = true;
                 // Lyres liées : le même tempo pour toutes
@@ -41,7 +42,7 @@ namespace HLight.Controls
                     foreach (var lyre in linkedLyres.Where(x => x != this)) lyre._followsTempo = true;
                 }
             }
-            else if (_followsTempo && otherIndependentLyreTargeted)
+            else if (_followsTempo && !LiveTempo.TargetsAll && otherIndependentLyreTargeted)
             {
                 // Lyres indépendantes : le tempo réglé pour une autre lyre du groupe ne change pas celle-ci,
                 // qui garde le rythme qu'elle avait

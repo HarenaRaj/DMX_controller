@@ -22,6 +22,17 @@ namespace HLight.Services
             hook(root);
         }
 
+        private static readonly ConditionalWeakTable<Control, object> _handlesOwnFocus = new ConditionalWeakTable<Control, object>();
+
+        /// <summary>
+        /// Le contrôle gère lui-même le focus au clic (ex. bouton qui ouvre un champ « Renommer » au
+        /// double-clic : le relâchement de la souris ne doit pas le refermer aussitôt).
+        /// </summary>
+        public static void HandlesOwnFocus(Control control)
+        {
+            if (control != null && !_handlesOwnFocus.TryGetValue(control, out _)) _handlesOwnFocus.Add(control, null);
+        }
+
         /// <summary>Retire le focus de tout contrôle : il revient à la fenêtre.</summary>
         public static void ClearFocus(Control anyControl)
         {
@@ -74,6 +85,7 @@ namespace HLight.Services
 
         private static void Control_MouseUp(object sender, MouseEventArgs e)
         {
+            if (_handlesOwnFocus.TryGetValue((Control)sender, out _)) return;
             var form = ((Control)sender).FindForm();
             if (form == null || !form.IsHandleCreated) return;
 

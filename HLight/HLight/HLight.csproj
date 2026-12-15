@@ -140,6 +140,13 @@
       <DependentUpon>HGroupControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="Controls\HGroupControl.Global.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Controls\HGlobalAnimationsPanel.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Controls\HGroupControl.LyreModes.cs">
       <DependentUpon>HGroupControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
@@ -283,6 +290,7 @@
     <Compile Include="Services\LedColors.cs" />
     <Compile Include="Services\FixtureDmx.cs" />
     <Compile Include="Services\DmxLog.cs" />
+    <Compile Include="Services\GlobalAnimations.cs" />
     <Compile Include="Enums\LyreAnimationMode.cs" />
     <Compile Include="Services\MovementGroups.cs" />
     <Compile Include="Services\TempoClock.cs" />

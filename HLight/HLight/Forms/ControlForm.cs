@@ -21,6 +21,8 @@ namespace HLight
     public partial class ControlForm : MetroFramework.Forms.MetroForm, IThemeable
     {
         private HChannelControl _channelControl;
+        // Bande des animations globales (au-dessus des faders)
+        private HGlobalAnimationsPanel _globalAnimationsPanel;
 
         //private List<StoreLed> _storeLeds = new List<StoreLed>()
         //{
@@ -173,6 +175,9 @@ namespace HLight
             _channelControl.Visible = true;
             _channelControl.Dock = DockStyle.Bottom;
             UniversePanel.Controls.Add(_channelControl);
+
+            _globalAnimationsPanel = new HGlobalAnimationsPanel(() => _groupControls) { Dock = DockStyle.Bottom };
+            UniversePanel.Controls.Add(_globalAnimationsPanel);
 
             // Double buffering pour éviter le scintillement du rectangle de sélection
             typeof(Panel).GetProperty("DoubleBuffered", BindingFlags.NonPublic | BindingFlags.Instance)
@@ -818,6 +823,16 @@ namespace HLight
             if (e.Control)
             {
                 _ctrlPressed = true;
+                // Ctrl+1 … Ctrl+0 : animations globales
+                var globalIndex = Array.IndexOf(KeyboardShortcuts.GlobalAnimationKeys, e.KeyCode);
+                if (globalIndex >= 0 && !e.Alt && !isEditingText() && _keysDown.Add(e.KeyCode))
+                {
+                    if (!_globalAnimationsPanel.Recall(globalIndex))
+                    {
+                        StatusNotifier.Show($"Pas d'animation globale n° {globalIndex + 1}");
+                    }
+                    e.Handled = true;
+                }
                 return;
             }
 

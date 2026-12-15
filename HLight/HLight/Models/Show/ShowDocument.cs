@@ -31,6 +31,11 @@ namespace HLight.Models.Show
         /// Absent des fichiers écrits avant cette fonction : créé par <see cref="Normalize"/>.
         /// </summary>
         [DataMember(Name = "mainLights", Order = 7, IsRequired = false)] public MainLightsData MainLights { get; set; } = new MainLightsData();
+        /// <summary>
+        /// Animations globales : un bouton rappelle d'un coup l'état de tous les groupes (animations, vitesse,
+        /// fondu, mode des lyres, couleurs fixes) et les deux tempos.
+        /// </summary>
+        [DataMember(Name = "globalAnimations", Order = 8, IsRequired = false)] public List<GlobalAnimationData> GlobalAnimations { get; set; } = new List<GlobalAnimationData>();
 
         public int NewId()
         {
@@ -48,6 +53,19 @@ namespace HLight.Models.Show
             Leds = Leds ?? new List<LedData>();
             Groups = Groups ?? new List<GroupData>();
             MainLights = MainLights ?? new MainLightsData();
+            GlobalAnimations = GlobalAnimations ?? new List<GlobalAnimationData>();
+            foreach (var global in GlobalAnimations)
+            {
+                global.Groups = global.Groups ?? new List<GlobalGroupData>();
+                foreach (var group in global.Groups)
+                {
+                    group.Parts = group.Parts ?? new List<GlobalPartData>();
+                    foreach (var part in group.Parts.Where(x => x.Leds != null))
+                    {
+                        foreach (var led in part.Leds) led.Channels = led.Channels ?? new List<ChannelValueData>();
+                    }
+                }
+            }
             MainLights.LedKeys = MainLights.LedKeys ?? new List<Guid>();
             MainLights.Cool = MainLights.Cool ?? RgbData.DefaultCool();
             MainLights.Warm = MainLights.Warm ?? RgbData.DefaultWarm();
@@ -216,6 +234,51 @@ namespace HLight.Models.Show
         [DataMember(Name = "speed", Order = 4)] public int Speed { get; set; }
         [DataMember(Name = "fader", Order = 5)] public int Fader { get; set; }
         [DataMember(Name = "scenes", Order = 6)] public List<Guid> SceneKeys { get; set; } = new List<Guid>();
+    }
+
+    /// <summary>Animation globale : un bouton nommé qui rappelle tout le show d'un coup.</summary>
+    [DataContract]
+    public sealed class GlobalAnimationData
+    {
+        [DataMember(Name = "key", Order = 0)] public Guid Key { get; set; }
+        [DataMember(Name = "name", Order = 1)] public string Name { get; set; }
+        [DataMember(Name = "colorsTempo", Order = 2, IsRequired = false, EmitDefaultValue = false)] public TempoData ColorsTempo { get; set; }
+        [DataMember(Name = "lyresTempo", Order = 3, IsRequired = false, EmitDefaultValue = false)] public TempoData LyresTempo { get; set; }
+        [DataMember(Name = "groups", Order = 4)] public List<GlobalGroupData> Groups { get; set; } = new List<GlobalGroupData>();
+    }
+
+    /// <summary>Tempo d'une horloge (Couleurs ou Lyres) : BPM (0 = aucun), division du pas, synchro.</summary>
+    [DataContract]
+    public sealed class TempoData
+    {
+        [DataMember(Name = "bpm", Order = 0)] public double Bpm { get; set; }
+        [DataMember(Name = "division", Order = 1)] public double Division { get; set; } = 1;
+        [DataMember(Name = "synced", Order = 2)] public bool Synced { get; set; }
+    }
+
+    /// <summary>État d'un groupe dans une animation globale : mode des lyres et chacune de ses parties.</summary>
+    [DataContract]
+    public sealed class GlobalGroupData
+    {
+        [DataMember(Name = "group", Order = 0)] public Guid GroupKey { get; set; }
+        /// <summary>Lecture des animations des lyres (LyreAnimationMode), absente : indépendantes.</summary>
+        [DataMember(Name = "lyreMode", Order = 1, IsRequired = false, EmitDefaultValue = false)] public string LyreMode { get; set; }
+        [DataMember(Name = "parts", Order = 2)] public List<GlobalPartData> Parts { get; set; } = new List<GlobalPartData>();
+    }
+
+    /// <summary>
+    /// Partie d'un groupe (Couleurs = le groupe, ou une partie Lyres) : son animation avec sa vitesse, son
+    /// fondu et le suivi du tempo ; sans animation, les valeurs fixes de ses LED.
+    /// </summary>
+    [DataContract]
+    public sealed class GlobalPartData
+    {
+        [DataMember(Name = "part", Order = 0)] public Guid PartKey { get; set; }
+        [DataMember(Name = "animation", Order = 1, IsRequired = false, EmitDefaultValue = false)] public Guid? AnimationKey { get; set; }
+        [DataMember(Name = "speed", Order = 2, IsRequired = false, EmitDefaultValue = false)] public int Speed { get; set; }
+        [DataMember(Name = "fader", Order = 3, IsRequired = false, EmitDefaultValue = false)] public int Fader { get; set; }
+        [DataMember(Name = "followsTempo", Order = 4, IsRequired = false, EmitDefaultValue = false)] public bool FollowsTempo { get; set; }
+        [DataMember(Name = "leds", Order = 5, IsRequired = false, EmitDefaultValue = false)] public List<SceneLedData> Leds { get; set; }
     }
 
     /// <summary>Lumière principale : LED concernées et teintes des deux blancs.</summary>

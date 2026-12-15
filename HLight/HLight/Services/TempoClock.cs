@@ -14,11 +14,11 @@ namespace HLight.Services
     /// </summary>
     public sealed class TempoClock
     {
-        public const double MinBpm = 30;
+        public const double MinBpm = 10;
         public const double MaxBpm = 300;
 
-        /// <summary>Taps plus espacés que ça : nouvelle mesure du tempo.</summary>
-        public const int TapResetMs = 2000;
+        /// <summary>Taps plus espacés que ça : nouvelle mesure du tempo (10 BPM = un tap toutes les 6 s).</summary>
+        public const int TapResetMs = 6500;
 
         /// <summary>Nombre d'intervalles moyennés (les derniers taps).</summary>
         public const int TapWindow = 8;
@@ -109,9 +109,16 @@ namespace HLight.Services
         /// </summary>
         public bool Tap(long nowMs)
         {
-            if (_taps.Count > 0 && nowMs - _taps[_taps.Count - 1] > TapResetMs)
+            if (_taps.Count > 0)
             {
-                _taps.Clear();
+                // Pause, ou intervalle très différent du précédent (plus du double ou moins de la moitié) :
+                // nouvelle mesure, pour ne pas mélanger une pause avec le tempo tapé
+                var gap = nowMs - _taps[_taps.Count - 1];
+                var lastGap = _taps.Count > 1 ? _taps[_taps.Count - 1] - _taps[_taps.Count - 2] : 0;
+                if (gap > TapResetMs || (lastGap > 0 && (gap > lastGap * 2 || gap * 2 < lastGap)))
+                {
+                    _taps.Clear();
+                }
             }
             _taps.Add(nowMs);
             if (_taps.Count > TapWindow + 1) _taps.RemoveAt(0);
@@ -147,6 +154,23 @@ namespace HLight.Services
             if (Math.Abs(value - _bpm) < 1e-9) return;
             _bpm = value;
             _taps.Clear();
+            _realignStep = true;
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        /// <summary>
+        /// Plus de tempo (ambiance enregistrée sans BPM) : « — BPM », synchro arrêtée, plus de temps ni de pas.
+        /// Les animations reprennent leur fader Vitesse.
+        /// </summary>
+        public void Clear()
+        {
+            if (_bpm <= 0 && !_synced && _taps.Count == 0) return;
+            _bpm = 0;
+            _synced = false;
+            _taps.Clear();
+            _lastStepIndex = long.MinValue;
+            _lastBeatIndex = long.MinValue;
+            _hasStepped = false;
             _realignStep = true;
             Changed?.Invoke(this, EventArgs.Empty);
         }

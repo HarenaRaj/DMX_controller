@@ -351,10 +351,20 @@ namespace HLight.Controls
 
         private void setLyreMode(LyreAnimationMode mode)
         {
-            if (_owner != null || Group == null || Group.LyreMode == mode) return;
+            if (changeLyreMode(mode, persist: true)) StatusNotifier.Show($"{Group.Name} : animations des lyres {mode.Name().ToLowerInvariant()}");
+        }
+
+        /// <summary>
+        /// Change le mode des lyres et l'applique tout de suite aux animations en cours. Sans
+        /// <paramref name="persist"/> (rappel d'une animation globale), la configuration du groupe enregistrée
+        /// dans le show ne change pas.
+        /// </summary>
+        private bool changeLyreMode(LyreAnimationMode mode, bool persist)
+        {
+            if (_owner != null || Group == null || Group.LyreMode == mode) return false;
             cancelLyreLaunches();
             var reference = playingLyreReference();
-            _groupRepository.SetLyreMode(Group.Key, mode);
+            if (persist) _groupRepository.SetLyreMode(Group.Key, mode);
             Group.LyreMode = mode;
             foreach (var part in _movementParts) part.refreshLyreModeHints();
             if (mode == LyreAnimationMode.Independent)
@@ -373,7 +383,7 @@ namespace HLight.Controls
             }
             updateLyreModeLabel();
             AnimationTabPage.PerformLayout();
-            StatusNotifier.Show($"{Group.Name} : animations des lyres {mode.Name().ToLowerInvariant()}");
+            return true;
         }
 
         /// <summary>Sous-menu « Animations des lyres » (option « Une liste par lyre » et au moins deux lyres).</summary>

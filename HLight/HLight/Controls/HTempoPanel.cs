@@ -35,7 +35,15 @@ namespace HLight.Controls
                 Text = "TEMPO",
                 Font = new Font("Segoe UI", 11F, FontStyle.Bold),
                 Location = new Point(0, 0),
-                AutoSize = true
+                AutoSize = true,
+                Cursor = Cursors.Hand
+            };
+            // Couleurs ⇄ Lyres sans passer par un groupe : le tap vaut alors pour toutes leurs animations
+            _titleLabel.Click += (s, e) =>
+            {
+                var clock = LiveTempo.Target == LiveTempo.Colors ? LiveTempo.Movements : LiveTempo.Colors;
+                LiveTempo.SetTarget(clock, all: true);
+                StatusNotifier.Show($"Tempo {clock.Name} : le tap règle toutes les animations {(clock == LiveTempo.Colors ? "des couleurs" : "des lyres")}");
             };
             Controls.Add(_titleLabel);
 
@@ -174,6 +182,9 @@ namespace HLight.Controls
             var tap = KeyboardShortcuts.KeyName(KeyboardShortcuts.TapTempo);
             Hints.Set(_tapButton, $"Taper en rythme sur la musique (touche {tap})\nLe bouton clignote à chaque temps\n" +
                 "Deux tempos : Couleurs et Lyres. Cliquez dans la partie Couleurs ou Lyres d'un groupe\npour choisir celui que le tap règle");
+            Hints.Set(_titleLabel, "Clic : passer du tempo Couleurs au tempo Lyres (ou l'inverse)\n" +
+                "Le tap règle alors toutes les animations des couleurs (ou des lyres) en cours\n" +
+                "Un clic dans une partie de groupe revient à cette seule partie");
             Hints.Set(_minusButton, "Tempo − 1 BPM");
             Hints.Set(_plusButton, "Tempo + 1 BPM");
             Hints.Set(_syncButton, $"Scènes auto, animations et effets suivent le tempo\nsinon le fader Vitesse (Maj+{tap})");
@@ -216,8 +227,14 @@ namespace HLight.Controls
         private void updateState()
         {
             var palette = ThemeManager.Palette;
-            var title = $"TEMPO · {LiveTempo.Target.Name.ToUpperInvariant()}";
+            var title = $"TEMPO · {LiveTempo.Target.Name.ToUpperInvariant()} ⇄";
             if (_titleLabel.Text != title) _titleLabel.Text = title;
+            var hint = LiveTempo.TargetsAll
+                ? $"Toutes les animations {(LiveTempo.Target == LiveTempo.Colors ? "des couleurs" : "des lyres")} suivent ce tempo. " +
+                  "Clic sur le titre : l'autre tempo."
+                : $"Tapez {KeyboardShortcuts.KeyName(KeyboardShortcuts.TapTempo)} en rythme (2 fois ou plus). " +
+                  "Un seul tap recale le temps fort.";
+            if (_hintLabel.Text != hint) _hintLabel.Text = hint;
             updateTapButton();
             _bpmLabel.Text = LiveTempo.Target.FormatBpm();
             _bpmLabel.ForeColor = LiveTempo.Target.HasTempo ? palette.Text : palette.MutedText;
