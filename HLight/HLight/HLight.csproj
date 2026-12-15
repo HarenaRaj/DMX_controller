@@ -144,6 +144,24 @@
       <DependentUpon>HGroupControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="Controls\HDmxMonitorGrid.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Forms\DmxMonitorForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\ControlForm.DmxMonitor.cs">
+      <DependentUpon>ControlForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Services\DmxPatch.cs" />
+    <Compile Include="Services\DmxAddressing.cs" />
+    <Compile Include="Controls\HPatchMap.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Forms\DmxPatchForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Controls\HGlobalAnimationsPanel.cs">
       <SubType>UserControl</SubType>
     </Compile>

@@ -22,6 +22,8 @@ namespace HLight.Services
         public static Keys[] GlobalAnimationKeys => GroupKeys;
 
         public const Keys Help = Keys.F1;
+        public const Keys DmxMonitor = Keys.Control | Keys.D;
+        public const Keys DmxPatch = Keys.Control | Keys.P;
         public const Keys Blackout = Keys.B;
         public const Keys PanicBlackout = Keys.Escape;
         public const Keys Rest = Keys.V;
@@ -107,7 +109,9 @@ namespace HLight.Services
                 new Entry("Ctrl+S", "Enregistrer"),
                 new Entry("Ctrl+Maj+S", "Enregistrer sous"),
                 new Entry("Ctrl+Z", "Annuler"),
-                new Entry("Ctrl+Y", "Rétablir (ou Ctrl+Maj+Z)")),
+                new Entry("Ctrl+Y", "Rétablir (ou Ctrl+Maj+Z)"),
+                new Entry("Ctrl+D", "Moniteur DMX : les 512 canaux et leur valeur en temps réel"),
+                new Entry("Ctrl+P", "Patch DMX : conflits d'adresses, adressage automatique")),
             new Section("Sortie",
                 new Entry(KeyName(Blackout), "Blackout : activer / désactiver"),
                 new Entry(KeyName(PanicBlackout), "Blackout immédiat"),

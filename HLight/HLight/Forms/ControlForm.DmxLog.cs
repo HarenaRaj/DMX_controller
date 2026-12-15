@@ -24,6 +24,14 @@ namespace HLight
         {
             outilsToolStripMenuItem.DropDownItems.Clear();
 
+            var monitor = new ToolStripMenuItem("Moniteur DMX…") { ShortcutKeys = KeyboardShortcuts.DmxMonitor };
+            monitor.Click += (s, e) => toggleDmxMonitor();
+            outilsToolStripMenuItem.DropDownItems.Add(monitor);
+            var patch = new ToolStripMenuItem("Patch DMX…") { ShortcutKeys = KeyboardShortcuts.DmxPatch };
+            patch.Click += (s, e) => toggleDmxPatch();
+            outilsToolStripMenuItem.DropDownItems.Add(patch);
+            outilsToolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
+
             _dmxLogMenuItem = new ToolStripMenuItem("Journal DMX");
             _dmxLogMenuItem.Click += (s, e) => toggleDmxLog();
             outilsToolStripMenuItem.DropDownItems.Add(_dmxLogMenuItem);
@@ -84,29 +92,17 @@ namespace HLight
             var labels = new Dictionary<int, string>();
             var patch = new StringBuilder("Canaux surveillés (patch du show) :");
             var owners = new Dictionary<int, List<string>>();
-            foreach (var ledControl in _ledControls.Where(x => !x.IsDisposed && x.OutputLed?.Channels != null)
-                .OrderBy(x => x.Led.ChannelBegin))
+            // Même calcul que HLedControl.WriteDmx (et le moniteur DMX)
+            var map = DmxPatch.Build(_ledControls);
+            for (int index = 0; index < map.Length; index++)
             {
-                var led = ledControl.Led;
-                var channels = ledControl.OutputLed.Channels;
-                var first = int.MaxValue;
-                var last = 0;
-                for (int i = 0; i < channels.Count; i++)
-                {
-                    var number = channels[i].ChannelNumber > 0 ? channels[i].ChannelNumber : i + 1;
-                    // Même calcul que HLedControl.WriteDmx
-                    var index = led.ChannelBegin + number - 2;
-                    if (index < 0 || index >= DmxSender.UniverseSize) continue;
-                    var label = $"{led.Name} · {ChanneTypeString.GetString(channels[i].Type)}";
-                    labels[index] = labels.TryGetValue(index, out var existing) && !existing.StartsWith(led.Name + " ")
-                        ? existing + " / " + label
-                        : label;
-                    if (!owners.TryGetValue(index, out var names)) owners[index] = names = new List<string>();
-                    if (!names.Contains(led.Name)) names.Add(led.Name);
-                    first = Math.Min(first, index + 1);
-                    last = Math.Max(last, index + 1);
-                }
-                if (last > 0) patch.Append($"\n  {led.Name} ({led.StoreLed?.Name}) : canaux {first} à {last}");
+                if (map[index] == null) continue;
+                labels[index] = string.Join(" / ", map[index].GroupBy(x => x.LedName).Select(g => $"{g.Key} · {g.Last().TypeName}"));
+                owners[index] = map[index].Select(x => x.LedName).Distinct().ToList();
+            }
+            foreach (var led in map.Where(x => x != null).SelectMany(x => x).GroupBy(x => x.LedOrder).OrderBy(x => x.Key).Select(x => x.First()))
+            {
+                patch.Append($"\n  {led.LedName} ({led.FixtureName}) : canaux {led.FirstChannel} à {led.LastChannel}");
             }
             // Canaux partagés par des LED différentes (voulu pour deux projecteurs identiques, sinon conflit)
             var shared = owners.Where(x => x.Value.Count > 1).OrderBy(x => x.Key).ToList();

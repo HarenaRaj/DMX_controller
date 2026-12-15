@@ -376,6 +376,12 @@ namespace HLight
                 focused = findFocusedControl(dockable.Window);
                 if (focused != null) return focused;
             }
+            // Fenêtres d'outils (moniteur, patch DMX : adresse en cours de saisie...)
+            foreach (var owned in OwnedForms)
+            {
+                focused = findFocusedControl(owned);
+                if (focused != null) return focused;
+            }
             return null;
         }
     }

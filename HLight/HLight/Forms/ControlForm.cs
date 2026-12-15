@@ -1144,9 +1144,8 @@ namespace HLight
                 ledControl.UpdateOutput(now);
             }
 
-            if (_dmxConnection.State != DmxConnectionState.Connected) return;
-
-            // Univers DMX construit à partir de l'adresse (ChannelBegin) de chaque LED
+            // Univers DMX construit à partir de l'adresse (ChannelBegin) de chaque LED, même sans interface :
+            // le moniteur DMX montre ce qui partirait
             Array.Clear(_dmxUniverse, 0, _dmxUniverse.Length);
             // LED de modèles différents sur les mêmes canaux : la dernière modifiée écrit en dernier,
             // c'est elle qui part vers l'interface (et non celle qui est la dernière de la liste)
@@ -1154,7 +1153,7 @@ namespace HLight
             {
                 ledControl.WriteDmx(_dmxUniverse);
             }
-            _dmxConnection.Update(_dmxUniverse);
+            if (_dmxConnection.State == DmxConnectionState.Connected) _dmxConnection.Update(_dmxUniverse);
         }
     }
 }
