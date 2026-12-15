@@ -28,7 +28,26 @@ namespace HLight.Services
         private const int MonitorIntervalMs = 1000;
 
         private readonly Control _uiOwner;
-        private readonly int _baudRate;
+        /// <summary>Vitesse de l'Arduino si rien n'est réglé (Serial.begin du programme DMX_master).</summary>
+        public const int DefaultBaudRate = 250000;
+
+        /// <summary>Vitesses proposées dans les Paramètres.</summary>
+        public static readonly int[] CommonBaudRates = { 9600, 19200, 38400, 57600, 115200, 250000, 500000, 1000000 };
+
+        private int _baudRate;
+
+        /// <summary>Vitesse de transmission (bauds) : celle des Paramètres.</summary>
+        public int BaudRate => _baudRate;
+
+        /// <summary>Vitesse réglée dans les Paramètres (sinon celle par défaut).</summary>
+        public static int SavedBaudRate
+        {
+            get
+            {
+                var value = Properties.Settings.Default.DmxBaudRate;
+                return value > 0 ? value : DefaultBaudRate;
+            }
+        }
         private readonly Timer _monitorTimer;
         private DmxSender _sender;
         private string[] _ports = new string[0];
@@ -97,6 +116,30 @@ namespace HLight.Services
                 setState(DmxConnectionState.Reconnecting, $"En attente de {portName}…");
             }
         }
+
+        /// <summary>
+        /// Nouvelle vitesse (Paramètres) : la liaison en cours (ou en attente du port) repart à cette vitesse.
+        /// </summary>
+        public void ChangeBaudRate(int baudRate)
+        {
+            if (baudRate <= 0 || baudRate == _baudRate) return;
+            _baudRate = baudRate;
+            if (State != DmxConnectionState.Disconnected && !string.IsNullOrEmpty(PortName))
+            {
+                ConnectWhenAvailable(PortName);
+            }
+        }
+
+        /// <summary>Port et reconnexion au démarrage choisis dans les Paramètres.</summary>
+        public static void RememberPort(string portName, bool autoConnect)
+        {
+            saveSettings(portName, autoConnect);
+        }
+
+        /// <summary>Port mémorisé (même sans reconnexion automatique).</summary>
+        public static string LastPort => Properties.Settings.Default.DmxLastPort;
+
+        public static bool AutoConnect => Properties.Settings.Default.DmxAutoConnect;
 
         /// <summary>Déconnexion demandée par l'utilisateur : plus de reconnexion automatique.</summary>
         public void Disconnect()

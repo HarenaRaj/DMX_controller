@@ -148,11 +148,14 @@ namespace HLight.Services
         }
 
         /// <summary>
-        /// Remplace le show courant (import MySQL, récupération de la sauvegarde automatique...).
+        /// Remplace le show courant (ouverture, récupération de la sauvegarde automatique...).
         /// </summary>
         public void Replace(ShowDocument document, string filePath, bool isDirty)
         {
             setDocument(document, filePath, isDirty);
+            AppLog.Info(filePath != null
+                ? $"Show ouvert : {filePath} ({document.Leds.Count} LED, {document.Groups.Count} groupes)"
+                : $"Nouveau show ({document.Leds.Count} LED)");
             DocumentLoaded?.Invoke(this, EventArgs.Empty);
             DocumentReplaced?.Invoke(this, EventArgs.Empty);
             StateChanged?.Invoke(this, EventArgs.Empty);
@@ -189,6 +192,7 @@ namespace HLight.Services
                 throw new InvalidOperationException("Le show n'a pas encore de fichier : utiliser SaveAs.");
             }
             ShowSerializer.Save(Document, FilePath);
+            AppLog.Info($"Show enregistré : {FilePath}");
             IsDirty = false;
             deleteAutosave();
             rememberFile();
@@ -309,7 +313,7 @@ namespace HLight.Services
 
         /// <summary>
         /// Ajoute à la bibliothèque du show les modèles connus qui n'y sont pas encore
-        /// (show enregistré avant l'arrivée d'un nouveau modèle, import MySQL).
+        /// (show enregistré avant l'arrivée d'un nouveau modèle).
         /// </summary>
         public static void AddMissingFixtures(ShowDocument document)
         {

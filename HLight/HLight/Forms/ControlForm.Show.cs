@@ -1,7 +1,6 @@
 using HLight.Controls;
 using HLight.Models;
 using HLight.Services;
-using MySql.Data.MySqlClient;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -13,12 +12,12 @@ namespace HLight
 {
     /// <summary>
     /// Fichiers de show (.hlight) : Nouveau, Ouvrir, Enregistrer, Enregistrer sous,
-    /// import de l'ancienne base MySQL, sauvegarde automatique de secours.
+    /// sauvegarde automatique de secours.
     /// </summary>
     public partial class ControlForm
     {
-        private const int AutosaveIntervalMs = 60 * 1000;
         private Timer _autosaveTimer;
+        private AutosaveOptions _autosaveOptions;
         private bool _autosaveErrorShown;
 
         private void buildFileMenu()
@@ -31,8 +30,6 @@ namespace HLight
             menu.Add(new ToolStripSeparator());
             menu.Add(createMenuItem("Enregistrer", Keys.Control | Keys.S, (s, e) => saveShow()));
             menu.Add(createMenuItem("Enregistrer sous…", Keys.Control | Keys.Shift | Keys.S, (s, e) => saveShowAs()));
-            menu.Add(new ToolStripSeparator());
-            menu.Add(createMenuItem("Importer depuis MySQL…", Keys.None, (s, e) => importFromMySql()));
             menu.Add(new ToolStripSeparator());
             var quit = createMenuItem("Quitter", Keys.None, (s, e) => Close());
             quit.ShortcutKeyDisplayString = "Alt+F4";
@@ -210,38 +207,9 @@ namespace HLight
             var untitledAutosave = ShowStore.FindNewerAutosave(null);
             if (untitledAutosave != null && tryRecoverAutosave(untitledAutosave, null)) return;
 
-            // Premier démarrage depuis la version MySQL : les données existantes sont reprises
-            if (ShowStore.LastShowFile == null && MySqlImporter.IsAvailable)
-            {
-                try
-                {
-                    var document = MySqlImporter.Import();
-                    var target = uniqueFilePath(Path.Combine(ShowStore.DefaultFolder, "Mon show" + ShowStore.FileExtension));
-                    ShowStore.Current.Replace(document, null, isDirty: true);
-                    ShowStore.Current.SaveAs(target);
-                    StatusNotifier.Show($"Vos données MySQL ont été importées dans « {target} »");
-                }
-                catch (Exception ex) when (isImportError(ex))
-                {
-                    ShowStore.Current.NewShow();
-                    StatusNotifier.Show($"Import MySQL impossible ({ex.Message}). Un show vide a été ouvert.", isError: true);
-                }
-            }
             // Sinon : show neuf (document par défaut déjà en place)
         }
 
-        private static string uniqueFilePath(string path)
-        {
-            if (!File.Exists(path)) return path;
-            var directory = Path.GetDirectoryName(path);
-            var name = Path.GetFileNameWithoutExtension(path);
-            var extension = Path.GetExtension(path);
-            for (int i = 2; ; i++)
-            {
-                var candidate = Path.Combine(directory, $"{name} {i}{extension}");
-                if (!File.Exists(candidate)) return candidate;
-            }
-        }
 
         // ---------------------------------------------------------------- Commandes du menu Fichier
 
@@ -364,38 +332,6 @@ namespace HLight
             }
         }
 
-        private void importFromMySql()
-        {
-            if (!MySqlImporter.IsAvailable)
-            {
-                MessageBox.Show(messageOwner(),
-                    "La connexion MySQL n'est pas configurée.\n\n" +
-                    "Copiez « Database.example.config » en « Database.config » à côté de HLight.exe, " +
-                    "renseignez l'utilisateur et le mot de passe, puis relancez l'import.",
-                    "HLight — Import MySQL", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (!confirmDiscardChanges()) return;
-
-            try
-            {
-                var document = MySqlImporter.Import();
-                ShowStore.Current.Replace(document, null, isDirty: true);
-                StatusNotifier.Show($"Données MySQL importées ({document.Leds.Count} LED, {document.Groups.Count} groupes) : enregistrez le show (Ctrl+S)");
-            }
-            catch (Exception ex) when (isImportError(ex))
-            {
-                MessageBox.Show(messageOwner(), $"Import MySQL impossible :\n{ex.Message}", "HLight",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private static bool isImportError(Exception ex)
-        {
-            return ex is MySqlException || ex is InvalidOperationException || ex is FormatException
-                || ex is IOException || ex is System.Configuration.ConfigurationErrorsException;
-        }
-
         /// <summary>
         /// Modifications non enregistrées : propose de les enregistrer.
         /// Renvoie false si l'utilisateur annule (l'action en cours ne doit pas continuer).
@@ -449,27 +385,55 @@ namespace HLight
         // ---------------------------------------------------------------- Sauvegarde automatique
 
         /// <summary>
-        /// Toutes les minutes, les modifications non enregistrées sont copiées dans un fichier
-        /// de secours (« show.hlight.autosave ») : rien n'est perdu en cas de plantage ou de coupure.
+        /// Sauvegarde automatique régulière (réglée dans les Paramètres) des modifications non enregistrées :
+        /// copie de secours (« show.hlight.autosave », proposée après un plantage) ou enregistrement direct
+        /// du show, plus une version horodatée dans Documents\HLight\Sauvegardes.
         /// </summary>
         private void startAutosave()
         {
-            _autosaveTimer = new Timer { Interval = AutosaveIntervalMs };
-            _autosaveTimer.Tick += (s, e) =>
-            {
-                try
-                {
-                    ShowStore.Current.WriteAutosave();
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    if (_autosaveErrorShown) return;
-                    _autosaveErrorShown = true;
-                    StatusNotifier.Show($"Sauvegarde automatique impossible : {ex.Message}", isError: true);
-                }
-            };
-            _autosaveTimer.Start();
+            _autosaveTimer = new Timer();
+            _autosaveTimer.Tick += (s, e) => runAutosave();
+            applyAutosaveOptions(AutosaveSettings.Load());
             this.FormClosed += (s, e) => _autosaveTimer.Dispose();
+        }
+
+        /// <summary>Nouveaux réglages : intervalle et marche / arrêt pris en compte tout de suite.</summary>
+        private void applyAutosaveOptions(AutosaveOptions options)
+        {
+            _autosaveOptions = options;
+            _autosaveTimer.Stop();
+            _autosaveTimer.Interval = Math.Max(AutosaveSettings.MinMinutes, options.Minutes) * 60 * 1000;
+            if (options.Enabled) _autosaveTimer.Start();
+        }
+
+        private void runAutosave()
+        {
+            var store = ShowStore.Current;
+            var options = _autosaveOptions;
+            if (options == null || !options.Enabled || !store.IsDirty) return;
+            try
+            {
+                // Version d'abord : l'état d'avant reste disponible même si le show est écrasé
+                if (options.Versions > 0) AutosaveSettings.WriteVersion(store.Document, store.DisplayName, options.Versions);
+                if (options.SaveShow && store.FilePath != null)
+                {
+                    store.Save();
+                    StatusNotifier.Show($"Show enregistré automatiquement à {DateTime.Now:HH:mm}");
+                }
+                else
+                {
+                    store.WriteAutosave();
+                }
+                _autosaveErrorShown = false;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
+                || ex is System.Runtime.Serialization.SerializationException || ex is InvalidOperationException)
+            {
+                AppLog.Error("Sauvegarde automatique", ex);
+                if (_autosaveErrorShown) return;
+                _autosaveErrorShown = true;
+                StatusNotifier.Show($"Sauvegarde automatique impossible : {ex.Message}", isError: true);
+            }
         }
     }
 }

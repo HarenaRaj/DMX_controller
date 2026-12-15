@@ -76,7 +76,28 @@ namespace HLight.Services
             _wake.Set();
         }
 
+        /// <summary>
+        /// Thread d'envoi : une erreur imprévue est notée dans le journal et l'envoi repart
+        /// (univers complet), il ne s'arrête jamais en plein show.
+        /// </summary>
         private void run()
+        {
+            while (_running)
+            {
+                try
+                {
+                    sendLoop();
+                }
+                catch (Exception ex) when (!(ex is ThreadAbortException))
+                {
+                    ErrorHandler.Report("Envoi DMX", ex);
+                    DmxLog.Problem($"Erreur imprévue : {ex.Message} · l'envoi repart");
+                    Thread.Sleep(ResyncPauseMs);
+                }
+            }
+        }
+
+        private void sendLoop()
         {
             var snapshot = new byte[UniverseSize];
             var sinceFullRefresh = Stopwatch.StartNew();

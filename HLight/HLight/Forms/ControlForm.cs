@@ -87,7 +87,6 @@ namespace HLight
         private bool _lastDragMoved;          // le dernier glisser a-t-il déplacé les LED
         private Dictionary<HLedControl, Point> _dragOrigins;
 
-        private const int DmxBaudRate = 250000;
         private DmxConnection _dmxConnection;
         private readonly byte[] _dmxUniverse = new byte[DmxSender.UniverseSize];
         // LED du même modèle à la même adresse : mêmes valeurs, une seule sortie
@@ -154,7 +153,7 @@ namespace HLight
             setupTempo();
             applyMainHints();
 
-            _dmxConnection = new DmxConnection(this, DmxBaudRate);
+            _dmxConnection = new DmxConnection(this, DmxConnection.SavedBaudRate);
             _dmxConnection.StateChanged += DmxConnection_StateChanged;
             _dmxConnection.PortsChanged += (s, e) => refreshPortList();
             refreshPortList();
@@ -190,7 +189,7 @@ namespace HLight
             // Panneaux redimensionnables et détachables (groupes, faders et couleur)
             setupPanelLayout();
 
-            // Show : dernier fichier ouvert (ou celui passé en argument), sinon import MySQL ou show neuf
+            // Show : dernier fichier ouvert (ou celui passé en argument), sinon show neuf
             openStartupShow(startupFile);
             loadShowUi();
             startUndoHistory();
@@ -1078,6 +1077,7 @@ namespace HLight
         private void DmxConnection_StateChanged(object sender, EventArgs e)
         {
             DmxLog.Note($"Interface DMX : {_dmxConnection.StatusMessage}");
+            AppLog.Info($"Interface DMX : {_dmxConnection.StatusMessage} ({_dmxConnection.BaudRate} bauds)");
             switch (_dmxConnection.State)
             {
                 case DmxConnectionState.Connected:
@@ -1129,19 +1129,29 @@ namespace HLight
         private void TimerSerial_Tick(object sender, EventArgs e)
         {
             var now = _outputClock.ElapsedMilliseconds;
+            // Chaque étape est isolée : une erreur (notée dans le journal) n'empêche pas les suivantes,
+            // la sortie DMX continue en plein show
             // Tempo : pas des scènes auto et animations calés sur la musique
-            LiveTempo.Update(now);
+            ErrorHandler.Run("Sortie : tempo", () => LiveTempo.Update(now));
             // Fondu au noir (bouton du Master, touche V)
-            LiveOutput.Update(now);
+            ErrorHandler.Run("Sortie : fondu au noir", () => LiveOutput.Update(now));
             // Effets (chenillard, arc-en-ciel...) posés par-dessus la sortie des LED
-            LiveEffects.Apply(now);
+            ErrorHandler.Run("Sortie : effets", () => LiveEffects.Apply(now));
             // Lumière principale (au-dessus des effets) : suit la liste des LED du show
-            LiveMainLights.Apply(_ledControls, ShowStore.Current.Document.MainLights, now);
+            ErrorHandler.Run("Sortie : lumière principale", () => LiveMainLights.Apply(_ledControls, ShowStore.Current.Document.MainLights, now));
             // Après effets et lumière principale : la LED qui en a un donne la sortie de son adresse
-            _linkedLeds.Apply(_ledControls);
+            ErrorHandler.Run("Sortie : LED liées", () => _linkedLeds.Apply(_ledControls));
             foreach (var ledControl in _ledControls)
             {
-                ledControl.UpdateOutput(now);
+                // Une LED en erreur ne bloque pas les autres
+                try
+                {
+                    ledControl.UpdateOutput(now);
+                }
+                catch (Exception ex)
+                {
+                    ErrorHandler.Report($"Sortie de la LED « {ledControl.Led?.Name} »", ex);
+                }
             }
 
             // Univers DMX construit à partir de l'adresse (ChannelBegin) de chaque LED, même sans interface :
@@ -1151,9 +1161,19 @@ namespace HLight
             // c'est elle qui part vers l'interface (et non celle qui est la dernière de la liste)
             foreach (var ledControl in _ledControls.OrderBy(x => x.LastChangeMs))
             {
-                ledControl.WriteDmx(_dmxUniverse);
+                try
+                {
+                    ledControl.WriteDmx(_dmxUniverse);
+                }
+                catch (Exception ex)
+                {
+                    ErrorHandler.Report($"Univers DMX de la LED « {ledControl.Led?.Name} »", ex);
+                }
             }
-            if (_dmxConnection.State == DmxConnectionState.Connected) _dmxConnection.Update(_dmxUniverse);
+            if (_dmxConnection.State == DmxConnectionState.Connected)
+            {
+                ErrorHandler.Run("Envoi DMX", () => _dmxConnection.Update(_dmxUniverse));
+            }
         }
     }
 }

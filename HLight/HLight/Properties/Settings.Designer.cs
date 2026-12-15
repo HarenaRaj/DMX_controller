@@ -116,5 +116,80 @@ namespace HLight.Properties
                 this["PanelLayout"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("250000")]
+        public int DmxBaudRate
+        {
+            get
+            {
+                return ((int)(this["DmxBaudRate"]));
+            }
+            set
+            {
+                this["DmxBaudRate"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool AutosaveEnabled
+        {
+            get
+            {
+                return ((bool)(this["AutosaveEnabled"]));
+            }
+            set
+            {
+                this["AutosaveEnabled"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("1")]
+        public int AutosaveMinutes
+        {
+            get
+            {
+                return ((int)(this["AutosaveMinutes"]));
+            }
+            set
+            {
+                this["AutosaveMinutes"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool AutosaveSaveShow
+        {
+            get
+            {
+                return ((bool)(this["AutosaveSaveShow"]));
+            }
+            set
+            {
+                this["AutosaveSaveShow"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("10")]
+        public int AutosaveVersions
+        {
+            get
+            {
+                return ((int)(this["AutosaveVersions"]));
+            }
+            set
+            {
+                this["AutosaveVersions"] = value;
+            }
+        }
     }
 }

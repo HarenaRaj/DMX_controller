@@ -62,6 +62,43 @@ namespace HLight
             _dmxPatch.Show(this);
         }
 
+        /// <summary>
+        /// Paramètres (Outils, Ctrl+,) : port et vitesse de l'interface DMX, sauvegarde automatique. Appliqués tout de suite :
+        /// une liaison en cours repart avec le nouveau port ou la nouvelle vitesse.
+        /// </summary>
+        private void showSettings()
+        {
+            releaseAllFlashes();
+            var currentPort = _dmxConnection.PortName ?? DmxConnection.LastPort;
+            var autoConnect = _dmxConnection.State != DmxConnectionState.Disconnected || DmxConnection.AutoConnect;
+            using (var form = new SettingsForm(_dmxConnection.AvailablePorts, currentPort, _dmxConnection.BaudRate, autoConnect, _autosaveOptions ?? AutosaveSettings.Load()))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+
+                Properties.Settings.Default.DmxBaudRate = form.BaudRate;
+                DmxConnection.RememberPort(form.Port, form.AutoConnect);
+                AutosaveSettings.Save(form.Autosave);
+                applyAutosaveOptions(form.Autosave);
+
+                var portChanged = form.Port != null && form.Port != _dmxConnection.PortName;
+                if (form.Port != null) selectPort(form.Port);
+                if (portChanged && _dmxConnection.State != DmxConnectionState.Disconnected)
+                {
+                    // Liaison en cours : sur le nouveau port, à la nouvelle vitesse
+                    _dmxConnection.ChangeBaudRate(form.BaudRate);
+                    _dmxConnection.ConnectWhenAvailable(form.Port);
+                }
+                else
+                {
+                    _dmxConnection.ChangeBaudRate(form.BaudRate);
+                }
+                var autosave = form.Autosave.Enabled
+                    ? $"sauvegarde automatique toutes les {form.Autosave.Minutes} min ({(form.Autosave.SaveShow ? "enregistrement du show" : "copie de secours")})"
+                    : "sauvegarde automatique arrêtée";
+                StatusNotifier.Show($"Paramètres enregistrés · interface DMX {form.Port ?? "sans port"} à {form.BaudRate} bauds · {autosave}");
+            }
+        }
+
         /// <summary>Nouvelles adresses (clé de la LED → premier canal), en une seule étape Annuler.</summary>
         private void applyDmxAddresses(IDictionary<Guid, int> addresses, string description)
         {

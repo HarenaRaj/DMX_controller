@@ -31,6 +31,10 @@ namespace HLight
             patch.Click += (s, e) => toggleDmxPatch();
             outilsToolStripMenuItem.DropDownItems.Add(patch);
             outilsToolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
+            var settings = new ToolStripMenuItem("Paramètres…") { ShortcutKeys = KeyboardShortcuts.Settings, ShortcutKeyDisplayString = "Ctrl+," };
+            settings.Click += (s, e) => showSettings();
+            outilsToolStripMenuItem.DropDownItems.Add(settings);
+            outilsToolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
 
             _dmxLogMenuItem = new ToolStripMenuItem("Journal DMX");
             _dmxLogMenuItem.Click += (s, e) => toggleDmxLog();

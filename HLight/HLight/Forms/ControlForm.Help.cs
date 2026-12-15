@@ -23,6 +23,14 @@ namespace HLight
             shortcuts.Click += (s, e) => showShortcutsHelp();
             aProposToolStripMenuItem.DropDownItems.Add(shortcuts);
 
+            var log = new ToolStripMenuItem("Journal de l'application…");
+            log.Click += (s, e) => openAppLog();
+            aProposToolStripMenuItem.DropDownItems.Add(log);
+            var logFolder = new ToolStripMenuItem("Ouvrir le dossier des journaux");
+            logFolder.Click += (s, e) => openAppLogFolder();
+            aProposToolStripMenuItem.DropDownItems.Add(logFolder);
+            aProposToolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
+
             var about = new ToolStripMenuItem("À propos de HLight…");
             about.Click += (s, e) =>
             {
@@ -31,6 +39,34 @@ namespace HLight
                     "À propos de HLight", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             aProposToolStripMenuItem.DropDownItems.Add(about);
+        }
+
+        /// <summary>Journal du jour (erreurs attrapées, connexions DMX, shows ouverts) dans l'éditeur de texte.</summary>
+        private void openAppLog()
+        {
+            try
+            {
+                var path = AppLog.FilePath;
+                if (!System.IO.File.Exists(path)) AppLog.Info("Journal ouvert depuis le menu Aide");
+                System.Diagnostics.Process.Start("notepad.exe", $"\"{path}\"");
+            }
+            catch (Exception ex)
+            {
+                StatusNotifier.Show($"Impossible d'ouvrir le journal : {ex.Message}", isError: true);
+            }
+        }
+
+        private void openAppLogFolder()
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(AppLog.Folder);
+                System.Diagnostics.Process.Start("explorer.exe", $"\"{AppLog.Folder}\"");
+            }
+            catch (Exception ex)
+            {
+                StatusNotifier.Show($"Impossible d'ouvrir le dossier : {ex.Message}", isError: true);
+            }
         }
 
         private void showShortcutsHelp()
