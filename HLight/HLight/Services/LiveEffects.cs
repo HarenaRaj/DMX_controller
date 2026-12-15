@@ -143,10 +143,10 @@ namespace HLight.Services
 
                 var elapsed = Math.Max(0, nowMs - effect.LastMs);
                 effect.LastMs = nowMs;
-                if (LiveTempo.IsDriving)
+                if (LiveTempo.Colors.IsDriving)
                 {
                     // Calé sur la grille des temps : suit chaque tap
-                    effect.Phase = TempoPhase(effect.Type, LiveTempo.BeatPosition(nowMs));
+                    effect.Phase = TempoPhase(effect.Type, LiveTempo.Colors.BeatPosition(nowMs));
                 }
                 else
                 {
@@ -191,7 +191,7 @@ namespace HLight.Services
         /// </summary>
         public static double TempoPhase(EffectType type, double beats)
         {
-            var division = Math.Max(0.01, LiveTempo.Division);
+            var division = Math.Max(0.01, LiveTempo.Colors.Division);
             switch (type)
             {
                 case EffectType.Chase: return beats / division;

@@ -3,9 +3,14 @@
  * et le transmet sur le bus DMX avec DMXSerial.
  *
  * Trame binaire envoyée par HLight (Services/DmxSender.cs) :
- *   0x7E | début (2 octets, LSB d'abord) | longueur (2 octets, LSB d'abord) | données | 0xE7
+ *   0x7E | début (2 octets, LSB d'abord) | longueur (2 octets, LSB d'abord) | données
+ *        | somme de contrôle (2 octets) | 0xE7
  * 'début' est l'index 0-based du premier canal (canal DMX = début + 1), longueur de 1 à 512.
- * Une trame n'est appliquée que si l'en-tête est valide et l'octet de fin correct.
+ * Somme de contrôle : Fletcher-16 (somme1 puis somme2, modulo 255) de l'en-tête et des données.
+ * Une trame n'est appliquée que si l'en-tête est valide, la somme de contrôle juste et l'octet
+ * de fin correct : une trame tronquée ou mal alignée n'arrive jamais sur les projecteurs.
+ * À téléverser avec la version de HLight qui envoie la somme de contrôle (sinon presque
+ * toutes les trames sont rejetées).
  * HLight n'envoie que les canaux modifiés : DMXSerial continue de rafraîchir le bus
  * avec les dernières valeurs reçues.
  *
@@ -25,7 +30,7 @@ const uint8_t  FRAME_END   = 0xE7;
 const uint16_t DMX_CHANNELS = 512;
 const unsigned long FRAME_TIMEOUT_MS = 100;  // trame incomplète abandonnée après ce délai
 
-enum RxState : uint8_t { WAIT_START, READ_HEADER, READ_DATA, READ_END };
+enum RxState : uint8_t { WAIT_START, READ_HEADER, READ_DATA, READ_CHECK, READ_END };
 
 uint8_t  frameData[DMX_CHANNELS];
 uint8_t  header[4];
@@ -33,11 +38,27 @@ uint8_t  headerIndex = 0;
 uint16_t frameStart = 0;
 uint16_t frameLength = 0;
 uint16_t dataIndex = 0;
+uint8_t  sum1 = 0, sum2 = 0;     // Fletcher-16 calculé au fil des octets
+uint8_t  check[2];
+uint8_t  checkIndex = 0;
 RxState  state = WAIT_START;
 unsigned long lastByteTime = 0;
 
+// Fletcher-16 : sommes modulo 255
+inline void addToChecksum(uint8_t b) {
+  uint16_t s = sum1 + b;
+  if (s >= 255) s -= 255;
+  sum1 = s;
+  s = sum2 + sum1;
+  if (s >= 255) s -= 255;
+  sum2 = s;
+}
+
 void setup() {
   DMXSerial.init(DMXController); // Initialisation DMX
+  // Les 512 canaux sont émis sur le bus dès le départ (lyres patchées à 352 et au-delà),
+  // sans dépendre du premier univers complet envoyé par HLight
+  DMXSerial.maxChannel(DMX_CHANNELS);
   Serial.begin(250000);          // Communication série avec HLight
 }
 
@@ -55,11 +76,14 @@ void loop() {
       case WAIT_START:
         if (b == FRAME_START) {
           headerIndex = 0;
+          sum1 = 0;
+          sum2 = 0;
           state = READ_HEADER;
         }
         break;
 
       case READ_HEADER:
+        addToChecksum(b);
         header[headerIndex++] = b;
         if (headerIndex == sizeof(header)) {
           frameStart  = header[0] | ((uint16_t)header[1] << 8);
@@ -74,12 +98,22 @@ void loop() {
         break;
 
       case READ_DATA:
+        addToChecksum(b);
         frameData[dataIndex++] = b;
-        if (dataIndex == frameLength) state = READ_END;
+        if (dataIndex == frameLength) {
+          checkIndex = 0;
+          state = READ_CHECK;
+        }
+        break;
+
+      case READ_CHECK:
+        check[checkIndex++] = b;
+        if (checkIndex == sizeof(check)) state = READ_END;
         break;
 
       case READ_END:
-        if (b == FRAME_END) applyFrame();
+        // Trame appliquée seulement si tout concorde ; sinon on attend le début de la suivante
+        if (b == FRAME_END && check[0] == sum1 && check[1] == sum2) applyFrame();
         state = WAIT_START;
         break;
     }

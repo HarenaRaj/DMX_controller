@@ -10,11 +10,17 @@ namespace HLight.Services
     /// Envoie l'univers DMX à l'Arduino (DMX master) sur un thread de fond.
     ///
     /// Trame binaire :
-    ///   0x7E | début (2 octets, LSB d'abord) | longueur (2 octets, LSB d'abord) | données | 0xE7
+    ///   0x7E | début (2 octets, LSB d'abord) | longueur (2 octets, LSB d'abord) | données
+    ///        | somme de contrôle (2 octets) | 0xE7
     /// 'début' est l'index 0-based du premier canal envoyé (canal DMX = début + 1).
+    /// Somme de contrôle : Fletcher-16 (somme1 puis somme2, modulo 255) de l'en-tête (début, longueur)
+    /// et des données. L'Arduino rejette toute trame dont la somme ne correspond pas : des octets
+    /// mal alignés (trame tronquée) ne peuvent plus arriver sur les projecteurs.
     ///
     /// Seule la plage de canaux modifiés depuis la dernière trame est envoyée.
     /// Un univers complet est renvoyé périodiquement par sécurité.
+    /// Après un envoi expiré (trame tronquée), une pause plus longue que le délai d'abandon de
+    /// l'Arduino (100 ms) le remet en attente d'un début de trame avant l'univers complet suivant.
     /// </summary>
     public sealed class DmxSender : IDisposable
     {
@@ -23,13 +29,15 @@ namespace HLight.Services
         private const byte FrameStart = 0x7E;
         private const byte FrameEnd = 0xE7;
         private const int HeaderSize = 5;
+        private const int ChecksumSize = 2;
         private const int FullRefreshIntervalMs = 1000;
+        private const int ResyncPauseMs = 150;
 
         private readonly SerialPort _port;
         private readonly object _lock = new object();
         private readonly byte[] _pending = new byte[UniverseSize];
         private readonly byte[] _lastSent = new byte[UniverseSize];
-        private readonly byte[] _frame = new byte[HeaderSize + UniverseSize + 1];
+        private readonly byte[] _frame = new byte[HeaderSize + UniverseSize + ChecksumSize + 1];
         private readonly AutoResetEvent _wake = new AutoResetEvent(false);
         private readonly Thread _thread;
         private volatile bool _running;
@@ -99,6 +107,7 @@ namespace HLight.Services
                 try
                 {
                     sendFrame(snapshot, first, last - first + 1);
+                    DmxLog.Sent(snapshot, first, last - first + 1);
                     Buffer.BlockCopy(snapshot, first, _lastSent, first, last - first + 1);
                     if (full)
                     {
@@ -108,13 +117,25 @@ namespace HLight.Services
                 }
                 catch (TimeoutException)
                 {
-                    // L'Arduino ne suit pas : une trame a pu être tronquée (elle sera rejetée côté Arduino).
-                    // On renverra un univers complet au prochain passage.
+                    // L'Arduino ne suit pas : la trame a pu partir tronquée. On jette ce qui reste à envoyer,
+                    // puis un silence plus long que son délai d'abandon (100 ms) le remet en attente d'un
+                    // début de trame : la trame suivante ne peut pas être lue à la suite de la tronquée.
+                    // La somme de contrôle rejette de toute façon une trame mal alignée.
+                    DmxLog.Problem($"Envoi expiré ({_port.WriteTimeout} ms) : trame peut-être tronquée, pause de {ResyncPauseMs} ms puis univers complet");
+                    try
+                    {
+                        _port.DiscardOutBuffer();
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is InvalidOperationException)
+                    {
+                    }
+                    Thread.Sleep(ResyncPauseMs);
                     forceFull = true;
                 }
                 catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is UnauthorizedAccessException)
                 {
                     _running = false;
+                    DmxLog.Problem($"Liaison perdue : {ex.Message}");
                     ConnectionLost?.Invoke(ex);
                 }
             }
@@ -143,9 +164,20 @@ namespace HLight.Services
             _frame[3] = (byte)(length & 0xFF);
             _frame[4] = (byte)(length >> 8);
             Buffer.BlockCopy(universe, start, _frame, HeaderSize, length);
-            _frame[HeaderSize + length] = FrameEnd;
+            // Fletcher-16 de l'en-tête (sans l'octet de début) et des données
+            int sum1 = 0, sum2 = 0;
+            for (int i = 1; i < HeaderSize + length; i++)
+            {
+                sum1 += _frame[i];
+                if (sum1 >= 255) sum1 -= 255;
+                sum2 += sum1;
+                if (sum2 >= 255) sum2 -= 255;
+            }
+            _frame[HeaderSize + length] = (byte)sum1;
+            _frame[HeaderSize + length + 1] = (byte)sum2;
+            _frame[HeaderSize + length + ChecksumSize] = FrameEnd;
 
-            _port.Write(_frame, 0, HeaderSize + length + 1);
+            _port.Write(_frame, 0, HeaderSize + length + ChecksumSize + 1);
         }
 
         public void Dispose()

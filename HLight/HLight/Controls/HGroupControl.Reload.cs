@@ -42,6 +42,8 @@ namespace HLight.Controls
 
             // Même texte : pas de modification enregistrée (le repository ignore un nom identique)
             if (NameGroupText.Text != group.Name) NameGroupText.Text = group.Name;
+            // Annuler / Rétablir un redimensionnement
+            applyGroupSize();
             ResumeLayout();
 
             // Lecture auto : les boutons de scène ont été recréés dans les mêmes pages

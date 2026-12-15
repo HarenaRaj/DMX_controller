@@ -72,19 +72,19 @@ namespace HLight.Controls
 
             var divisionTop = _tapButton.Bottom + 8;
             var divisionWidth = (width - 3 * 6) / 4;
-            for (int i = 0; i < LiveTempo.Divisions.Length; i++)
+            for (int i = 0; i < TempoClock.Divisions.Length; i++)
             {
-                var division = LiveTempo.Divisions[i];
+                var division = TempoClock.Divisions[i];
                 var button = new NoFocusButton
                 {
                     Location = new Point(i * (divisionWidth + 6), divisionTop),
                     Size = new Size(divisionWidth, 28),
                     FlatStyle = FlatStyle.Flat,
                     Font = new Font("Segoe UI", 8.5F),
-                    Text = LiveTempo.DivisionName(division),
+                    Text = TempoClock.DivisionName(division),
                     Cursor = Cursors.Hand
                 };
-                button.Click += (s, e) => LiveTempo.Division = division;
+                button.Click += (s, e) => LiveTempo.Target.Division = division;
                 _divisionButtons[division] = button;
                 Controls.Add(button);
             }
@@ -120,8 +120,12 @@ namespace HLight.Controls
             };
 
             applyHints();
-            LiveTempo.Changed += LiveTempo_Changed;
-            LiveTempo.Beat += LiveTempo_Beat;
+            foreach (var clock in LiveTempo.Clocks)
+            {
+                clock.Changed += LiveTempo_Changed;
+                clock.Beat += LiveTempo_Beat;
+            }
+            LiveTempo.TargetChanged += LiveTempo_TargetChanged;
             updateState();
         }
 
@@ -142,21 +146,21 @@ namespace HLight.Controls
 
         private static void nudge(int delta)
         {
-            var current = LiveTempo.HasTempo ? Math.Round(LiveTempo.Bpm) : 120;
-            LiveTempo.SetBpm(current + delta);
+            var current = LiveTempo.Target.HasTempo ? Math.Round(LiveTempo.Target.Bpm) : 120;
+            LiveTempo.Target.SetBpm(current + delta);
         }
 
         private static void toggleSync()
         {
-            if (!LiveTempo.HasTempo && !LiveTempo.Synced)
+            if (!LiveTempo.Target.HasTempo && !LiveTempo.Target.Synced)
             {
                 // Pas encore de tempo : 120 BPM pour commencer, à ajuster
-                LiveTempo.SetBpm(120);
+                LiveTempo.Target.SetBpm(120);
             }
-            LiveTempo.Synced = !LiveTempo.Synced;
-            StatusNotifier.Show(LiveTempo.Synced
-                ? $"Synchro tempo : {LiveTempo.FormatBpm()}, pas de {LiveTempo.DivisionName(LiveTempo.Division)}"
-                : "Synchro tempo arrêtée : retour au fader Vitesse");
+            LiveTempo.Target.Synced = !LiveTempo.Target.Synced;
+            StatusNotifier.Show(LiveTempo.Target.Synced
+                ? $"Synchro tempo {LiveTempo.Target.Name} : {LiveTempo.Target.FormatBpm()}, pas de {TempoClock.DivisionName(LiveTempo.Target.Division)}"
+                : $"Synchro tempo {LiveTempo.Target.Name} arrêtée : retour au fader Vitesse");
         }
 
         public void ApplyTheme()
@@ -168,23 +172,32 @@ namespace HLight.Controls
         private void applyHints()
         {
             var tap = KeyboardShortcuts.KeyName(KeyboardShortcuts.TapTempo);
-            Hints.Set(_tapButton, $"Taper en rythme sur la musique (touche {tap})\nLe bouton clignote à chaque temps");
+            Hints.Set(_tapButton, $"Taper en rythme sur la musique (touche {tap})\nLe bouton clignote à chaque temps\n" +
+                "Deux tempos : Couleurs et Lyres. Cliquez dans la partie Couleurs ou Lyres d'un groupe\npour choisir celui que le tap règle");
             Hints.Set(_minusButton, "Tempo − 1 BPM");
             Hints.Set(_plusButton, "Tempo + 1 BPM");
             Hints.Set(_syncButton, $"Scènes auto, animations et effets suivent le tempo\nsinon le fader Vitesse (Maj+{tap})");
             foreach (var entry in _divisionButtons)
             {
-                Hints.Set(entry.Value, $"Une scène tous les {LiveTempo.DivisionName(entry.Key)}");
+                Hints.Set(entry.Value, $"Une scène tous les {TempoClock.DivisionName(entry.Key)}");
             }
         }
 
         private void LiveTempo_Changed(object sender, EventArgs e)
         {
+            if (sender == LiveTempo.Target) updateState();
+        }
+
+        /// <summary>Partie Couleurs ↔ Lyres : le panneau montre et règle l'autre tempo.</summary>
+        private void LiveTempo_TargetChanged(object sender, EventArgs e)
+        {
+            _blink = false;
             updateState();
         }
 
         private void LiveTempo_Beat(object sender, EventArgs e)
         {
+            if (sender != LiveTempo.Target) return;
             _blink = true;
             updateTapButton();
             _blinkTimer.Stop();
@@ -196,16 +209,18 @@ namespace HLight.Controls
             var palette = ThemeManager.Palette;
             _tapButton.BackColor = _blink ? ThemeManager.Accent : palette.Surface;
             _tapButton.ForeColor = _blink ? ThemeManager.AccentText : palette.Text;
-            _tapButton.FlatAppearance.BorderColor = LiveTempo.HasTempo ? ThemeManager.Accent : palette.Border;
+            _tapButton.FlatAppearance.BorderColor = LiveTempo.Target.HasTempo ? ThemeManager.Accent : palette.Border;
             _tapButton.FlatAppearance.BorderSize = 2;
         }
 
         private void updateState()
         {
             var palette = ThemeManager.Palette;
+            var title = $"TEMPO · {LiveTempo.Target.Name.ToUpperInvariant()}";
+            if (_titleLabel.Text != title) _titleLabel.Text = title;
             updateTapButton();
-            _bpmLabel.Text = LiveTempo.FormatBpm();
-            _bpmLabel.ForeColor = LiveTempo.HasTempo ? palette.Text : palette.MutedText;
+            _bpmLabel.Text = LiveTempo.Target.FormatBpm();
+            _bpmLabel.ForeColor = LiveTempo.Target.HasTempo ? palette.Text : palette.MutedText;
 
             foreach (var button in new[] { _minusButton, _plusButton })
             {
@@ -215,14 +230,14 @@ namespace HLight.Controls
             }
             foreach (var entry in _divisionButtons)
             {
-                var active = Math.Abs(entry.Key - LiveTempo.Division) < 1e-9;
+                var active = Math.Abs(entry.Key - LiveTempo.Target.Division) < 1e-9;
                 var button = entry.Value;
                 button.BackColor = active ? ThemeManager.Accent : palette.Surface;
                 button.ForeColor = active ? ThemeManager.AccentText : palette.Text;
                 button.FlatAppearance.BorderColor = active ? ThemeManager.Accent : palette.Border;
             }
 
-            var on = LiveTempo.Synced;
+            var on = LiveTempo.Target.Synced;
             _syncButton.Text = on ? "Synchro tempo : ACTIVE" : "Synchro tempo : désactivée (fader Vitesse)";
             _syncButton.BackColor = on ? ThemeManager.Accent : palette.Surface;
             _syncButton.ForeColor = on ? ThemeManager.AccentText : palette.Text;
@@ -233,8 +248,12 @@ namespace HLight.Controls
         {
             if (disposing)
             {
-                LiveTempo.Changed -= LiveTempo_Changed;
-                LiveTempo.Beat -= LiveTempo_Beat;
+                foreach (var clock in LiveTempo.Clocks)
+                {
+                    clock.Changed -= LiveTempo_Changed;
+                    clock.Beat -= LiveTempo_Beat;
+                }
+                LiveTempo.TargetChanged -= LiveTempo_TargetChanged;
                 _blinkTimer.Dispose();
             }
             base.Dispose(disposing);

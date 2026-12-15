@@ -9,6 +9,7 @@ namespace HLight.Controls
     /// <summary>
     /// Aperçu d'une scène : une bande verticale par LED, de la couleur qu'elle prend dans la scène
     /// (rouge / vert / bleu × Dimmer). Programme intégré : arc-en-ciel ; stroboscope : hachures.
+    /// Scène de mouvement seulement (groupe Mouvements) : position du faisceau (Pan, Tilt, Zoom).
     /// Utilisé par les boutons de scène et les pas des animations.
     /// </summary>
     public static class ScenePreview
@@ -51,22 +52,27 @@ namespace HLight.Controls
         /// <summary>Couleur de la LED dans la scène (noir si éteinte).</summary>
         public static Color ColorOf(Led led)
         {
-            var red = valueOf(led, ChannelType.Red);
-            var green = valueOf(led, ChannelType.Green);
-            var blue = valueOf(led, ChannelType.Blue);
             var dimmer = valueOf(led, ChannelType.Dimmer);
             var level = dimmer < 0 ? 255 : dimmer;
 
+            // R/V/B (+ Blanc) ou Teinte / Saturation (mode HSI)
+            var color = led?.Channels == null ? null : HLight.Services.LedColors.BaseColor(led.Channels);
             // LED sans couleur (blanc seul) : blanc selon le Dimmer
-            if (red < 0 && green < 0 && blue < 0)
+            if (color == null)
             {
                 return dimmer < 0 ? Color.Black : Color.FromArgb(level, level, level);
             }
-            return Color.FromArgb(scale(red, level), scale(green, level), scale(blue, level));
+            return Color.FromArgb(scale(color.Value.R, level), scale(color.Value.G, level), scale(color.Value.B, level));
         }
 
         private static void paintLed(Graphics graphics, Rectangle rect, Led led)
         {
+            if (isMovementOnly(led))
+            {
+                paintPosition(graphics, rect, led);
+                return;
+            }
+
             var program = valueOf(led, ChannelType.SetProgram);
             if (program > 0)
             {
@@ -98,6 +104,49 @@ namespace HLight.Controls
                     graphics.FillRectangle(hatch, rect);
                 }
             }
+        }
+
+        private static bool isMovementOnly(Led led)
+        {
+            var channels = led?.Channels;
+            return channels != null && channels.Count > 0
+                && channels.All(x => ChannelFilter.IsMovement(x.Type))
+                && channels.Any(x => x.Type == ChannelType.Pan || x.Type == ChannelType.Tilt);
+        }
+
+        /// <summary>
+        /// Fond sombre et tache du faisceau : Pan de gauche à droite, Tilt de haut en bas,
+        /// plus large quand le Zoom est ouvert (0 = large).
+        /// </summary>
+        private static void paintPosition(Graphics graphics, Rectangle rect, Led led)
+        {
+            using (var background = new SolidBrush(Color.FromArgb(24, 27, 34)))
+            {
+                graphics.FillRectangle(background, rect);
+            }
+
+            int orMiddle(int value) => value < 0 ? 128 : value;
+            var pan = orMiddle(valueOf(led, ChannelType.Pan));
+            var tilt = orMiddle(valueOf(led, ChannelType.Tilt));
+            var zoom = orMiddle(valueOf(led, ChannelType.Zoom));
+
+            var x = rect.Left + (rect.Width - 1) * pan / 255f;
+            var y = rect.Top + (rect.Height - 1) * tilt / 255f;
+            var size = System.Math.Min(rect.Width, rect.Height);
+            var radius = System.Math.Max(1f, size * (0.12f + 0.22f * (255 - zoom) / 255f));
+
+            var clip = graphics.Clip;
+            var smoothing = graphics.SmoothingMode;
+            graphics.SetClip(rect, CombineMode.Intersect);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var glow = new SolidBrush(Color.FromArgb(70, 255, 236, 170)))
+            using (var spot = new SolidBrush(Color.FromArgb(245, 255, 244, 214)))
+            {
+                graphics.FillEllipse(glow, x - radius * 1.8f, y - radius * 1.8f, radius * 3.6f, radius * 3.6f);
+                graphics.FillEllipse(spot, x - radius, y - radius, radius * 2, radius * 2);
+            }
+            graphics.SmoothingMode = smoothing;
+            graphics.Clip = clip;
         }
 
         /// <summary>Valeur du canal, -1 si la LED ne l'a pas.</summary>

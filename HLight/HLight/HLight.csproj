@@ -133,7 +133,26 @@
     <Compile Include="Controls\HColorPicker.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\HPanTiltPad.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Controls\HGroupControl.Animations.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Controls\HGroupControl.LyreModes.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Controls\HGroupControl.Selection.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Controls\HGroupControl.Movement.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Controls\HGroupControl.Resize.cs">
       <DependentUpon>HGroupControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
@@ -180,6 +199,7 @@
       <DependentUpon>HTrackBar.cs</DependentUpon>
     </Compile>
     <Compile Include="Enums\LedType.cs" />
+    <Compile Include="Enums\GroupChannels.cs" />
     <Compile Include="Enums\ChannelType.cs" />
     <Compile Include="Forms\ControlForm.cs">
       <SubType>Form</SubType>
@@ -189,6 +209,10 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\ControlForm.Undo.cs">
+      <DependentUpon>ControlForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\ControlForm.DmxLog.cs">
       <DependentUpon>ControlForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
@@ -255,6 +279,13 @@
     <Compile Include="Services\AppImages.cs" />
     <Compile Include="Services\DrawingFreeze.cs" />
     <Compile Include="Services\LiveEffects.cs" />
+    <Compile Include="Services\LinkedLeds.cs" />
+    <Compile Include="Services\LedColors.cs" />
+    <Compile Include="Services\FixtureDmx.cs" />
+    <Compile Include="Services\DmxLog.cs" />
+    <Compile Include="Enums\LyreAnimationMode.cs" />
+    <Compile Include="Services\MovementGroups.cs" />
+    <Compile Include="Services\TempoClock.cs" />
     <Compile Include="Services\Hints.cs" />
     <Compile Include="Services\KeyboardShortcuts.cs" />
     <Compile Include="Services\UndoHistory.cs" />
@@ -355,6 +386,9 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\Images\lpc007.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Assets\Images\beamwash7.png" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\Images\Pause.png" />

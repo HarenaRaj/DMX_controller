@@ -1,6 +1,7 @@
 using HLight.Enums;
 using HLight.Models;
 using System;
+using HLight.Services;
 using System.Drawing;
 
 namespace HLight
@@ -45,9 +46,10 @@ namespace HLight
             if (!_mainActive)
             {
                 // Départ du fondu : la sortie actuelle de la LED (scène, effet...)
-                _mainFrom[MainRed] = getEffectiveValue(ChannelType.Red);
-                _mainFrom[MainGreen] = getEffectiveValue(ChannelType.Green);
-                _mainFrom[MainBlue] = getEffectiveValue(ChannelType.Blue);
+                var current = baseColor();
+                _mainFrom[MainRed] = current.R;
+                _mainFrom[MainGreen] = current.G;
+                _mainFrom[MainBlue] = current.B;
                 _mainFrom[MainDimmer] = withDimmer ? getEffectiveValue(ChannelType.Dimmer) : 255;
                 Array.Copy(target, _mainTo, 4);
                 _mainStartMs = nowMs;
@@ -99,10 +101,22 @@ namespace HLight
                 case ChannelType.Dimmer:
                     value = _mainCurrent[MainDimmer] * _mainLevel / 255;
                     return true;
+                case ChannelType.Hue:
+                case ChannelType.Saturation:
+                    // Mode HSI : la teinte de la lumière principale en teinte / saturation
+                    var color = Color.FromArgb(_mainCurrent[MainRed], _mainCurrent[MainGreen], _mainCurrent[MainBlue]);
+                    LedColors.ToHueSaturation(color, out var hue, out var saturation);
+                    value = outputChannel.Type == ChannelType.Hue ? hue : saturation;
+                    return true;
                 case ChannelType.Strobe:
                 case ChannelType.SetProgram:
                 case ChannelType.Speed:
-                    // Lumière fixe : pas de stroboscope ni de programme interne
+                case ChannelType.ColorMacro:
+                case ChannelType.Effect:
+                case ChannelType.White:
+                case ChannelType.ColorTemperature:
+                    // Lumière fixe : pas de stroboscope ni de programme interne ;
+                    // la teinte vient de rouge / vert / bleu, le blanc la fausserait
                     value = 0;
                     return true;
                 default:

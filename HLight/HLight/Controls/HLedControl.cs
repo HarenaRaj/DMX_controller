@@ -22,10 +22,25 @@ namespace HLight
         public bool IsSelected { get; set; }
 
         /// <summary>
+        /// LED du même modèle à la même adresse DMX dont cette LED reprend la sortie
+        /// (<see cref="Services.LinkedLeds"/>) : c'est elle qui écrit dans l'univers. Null : LED seule à son adresse.
+        /// </summary>
+        public HLedControl MirrorSource { get; set; }
+
+        /// <summary>
+        /// Dernier changement d'une valeur cible (fader, scène, animation...), horloge de la boucle de sortie.
+        /// Des LED de modèles différents sur les mêmes canaux : la dernière modifiée est écrite en dernier.
+        /// </summary>
+        public long LastChangeMs { get; private set; }
+
+        /// <summary>
         /// Durée du crossfade quand la cible change (0 = instantané).
-        /// Seuls l'intensité et la couleur sont fondues : stroboscope, programme et vitesse changent net.
+        /// Seuls l'intensité, la couleur, la position (Pan / Tilt) et le zoom sont fondus :
+        /// stroboscope, programme, vitesse, macros... changent net.
         /// </summary>
         public int FadeTimeMs { get; set; } = LiveOutput.FadeTimeMs;
+        /// <summary>Fondu de Pan / Tilt / Zoom : un groupe Mouvements le règle sans toucher à celui des couleurs.</summary>
+        public int MoveFadeTimeMs { get; set; } = LiveOutput.FadeTimeMs;
 
         private int[] _fadeFrom;
         private int[] _fadeTo;
@@ -39,6 +54,10 @@ namespace HLight
         private FixtureLight _fixtureLight;
         private Bitmap _lightBitmap;
         private Color _displayedColor = Color.Empty;
+
+        // Lyre : petit repère de position (Pan / Tilt) et de zoom dessiné sur la photo
+        private bool _hasPosition;
+        private int _shownPan = -1, _shownTilt = -1, _shownZoom = -1;
 
         public HLedControl()
         {
@@ -77,9 +96,12 @@ namespace HLight
                 _fadeFrom[i] = _fadeTo[i] = OutputLed.Channels[i].Value;
             }
 
-            _fixtureLight = FixtureLight.For(setImageByType(this.Led.StoreLed.Type));
+            _fixtureLight = FixtureLight.For(this.Led.StoreLed.Type);
             _lightBitmap = _fixtureLight.CreateBitmap();
             this.LebBox.Image = _lightBitmap;
+            _hasPosition = findChannel(OutputLed.Channels, ChannelType.Pan) != null
+                && findChannel(OutputLed.Channels, ChannelType.Tilt) != null;
+            if (_hasPosition) this.LebBox.Paint += LebBox_PaintPosition;
             this.NameLabel.Text = led.Name;
             ChangeChannel(led.ChannelBegin);
         }
@@ -138,6 +160,8 @@ namespace HLight
             _flashes.Clear();
         }
 
+        public bool HasFlash => _flashes.Count > 0;
+
         // Couche d'effet (chenillard, arc-en-ciel...) : sous les flashs, au-dessus des valeurs de la LED
         private bool _effectActive;
         private double _effectLevel = 1;
@@ -182,15 +206,17 @@ namespace HLight
                     _fadeFrom[i] = output.Value;
                     _fadeTo[i] = target;
                     _fadeStartMs[i] = nowMs;
+                    LastChangeMs = nowMs;
                 }
 
-                if (FadeTimeMs <= 0 || !isFadeable(output.Type))
+                var fadeTimeMs = ChannelFilter.IsMovement(output.Type) ? MoveFadeTimeMs : FadeTimeMs;
+                if (fadeTimeMs <= 0 || !isFadeable(output.Type))
                 {
                     output.Value = target;
                 }
                 else
                 {
-                    var progress = (nowMs - _fadeStartMs[i]) / (double)FadeTimeMs;
+                    var progress = (nowMs - _fadeStartMs[i]) / (double)fadeTimeMs;
                     output.Value = progress >= 1
                         ? target
                         : _fadeFrom[i] + (int)Math.Round((target - _fadeFrom[i]) * progress);
@@ -203,13 +229,22 @@ namespace HLight
         /// <summary>
         /// Écrit les valeurs de sortie de la LED dans l'univers DMX (index 0 = canal DMX 1),
         /// à partir de son adresse <see cref="Led.ChannelBegin"/>.
-        /// Le Grand Master ne s'applique qu'au canal Dimmer (ou à R/G/B si la LED n'a pas de Dimmer).
+        /// Le Grand Master ne s'applique qu'au canal Dimmer (ou à R/G/B/Blanc si la LED n'a pas de Dimmer).
         /// Le Blackout met tous les canaux de la LED à 0.
         /// </summary>
         public void WriteDmx(byte[] universe)
         {
-            var master = LiveOutput.GrandMaster;
+            // Même adresse qu'une autre LED : c'est elle qui écrit (même sortie)
+            if (MirrorSource != null) return;
+
+            // Fondu au noir : l'intensité baisse progressivement ; les lyres partent tout de suite
+            // à Pan 0 / Tilt 0, moteurs à pleine vitesse (aussi pendant le retour, jusqu'à la fin du fondu)
+            var rest = LiveOutput.RestLevel;
+            var parked = LiveOutput.Rest;
+            var fastMotors = parked || rest < 1;
+            var master = (int)Math.Round(LiveOutput.GrandMaster * rest);
             var hasDimmer = findChannel(OutputLed.Channels, ChannelType.Dimmer) != null;
+            var fixture = Led.StoreLed?.Type ?? OutputLed.StoreLed?.Type ?? LedType.LPC007H;
 
             for (int i = 0; i < OutputLed.Channels.Count; i++)
             {
@@ -230,15 +265,27 @@ namespace HLight
                     case ChannelType.Red:
                     case ChannelType.Green:
                     case ChannelType.Blue:
+                    case ChannelType.White:
                         if (!hasDimmer) value = value * master / LiveOutput.MaxLevel;
                         break;
                     case ChannelType.Dimmer:
                         value = value * master / LiveOutput.MaxLevel;
                         break;
+                    case ChannelType.Pan:
+                    case ChannelType.PanFine:
+                    case ChannelType.Tilt:
+                    case ChannelType.TiltFine:
+                        if (parked) value = 0;
+                        break;
+                    case ChannelType.PanTiltSpeed:
+                        // 0 = moteurs les plus rapides
+                        if (fastMotors) value = 0;
+                        break;
                     // Strobe, Programme, Vitesse... : valeur brute, jamais modulée par le master
                 }
 
-                universe[index] = (byte)ClampDmx(value);
+                // Valeur propre au modèle (ex. Strobe du Beam : 0 → « open », 1-255 → strobe 4-103)
+                universe[index] = (byte)ClampDmx(FixtureDmx.ToDmx(fixture, outputChannel.Type, ClampDmx(value)));
             }
         }
 
@@ -276,16 +323,83 @@ namespace HLight
         /// <summary>L'aperçu reflète la sortie réelle : flash, Dimmer, Grand Master et Blackout compris.</summary>
         private void updatePreview()
         {
-            var red = getEffectiveValue(ChannelType.Red);
-            var green = getEffectiveValue(ChannelType.Green);
-            var blue = getEffectiveValue(ChannelType.Blue);
+            var color = baseColor();
+            var red = color.R;
+            var green = color.G;
+            var blue = color.B;
             var dimmer = findChannel(OutputLed.Channels, ChannelType.Dimmer) == null
                 ? LiveOutput.MaxLevel
                 : getEffectiveValue(ChannelType.Dimmer);
-            var master = LiveOutput.Blackout ? 0 : LiveOutput.GrandMaster;
+            var master = LiveOutput.Blackout ? 0 : (int)Math.Round(LiveOutput.GrandMaster * LiveOutput.RestLevel);
             var intensity = dimmer * master / LiveOutput.MaxLevel;
 
             ChangeColor(255, red * intensity / 255, green * intensity / 255, blue * intensity / 255);
+            updatePositionPreview();
+        }
+
+        /// <summary>Redessine le repère de position quand Pan, Tilt ou Zoom changent (fondus compris).</summary>
+        private void updatePositionPreview()
+        {
+            if (!_hasPosition) return;
+            // Fondu au noir : lyres à Pan 0 / Tilt 0
+            var parked = LiveOutput.Rest;
+            var pan = parked ? 0 : getEffectiveValue(ChannelType.Pan) * 256 + getEffectiveValue(ChannelType.PanFine);
+            var tilt = parked ? 0 : getEffectiveValue(ChannelType.Tilt) * 256 + getEffectiveValue(ChannelType.TiltFine);
+            var zoom = getEffectiveValue(ChannelType.Zoom);
+            if (pan == _shownPan && tilt == _shownTilt && zoom == _shownZoom) return;
+            _shownPan = pan;
+            _shownTilt = tilt;
+            _shownZoom = zoom;
+            LebBox.Invalidate();
+        }
+
+        /// <summary>
+        /// Repère dans le coin haut-droit de la photo, comme le pavé de position du panneau des faders :
+        /// Pan en horizontal, Tilt en vertical (0 en haut à gauche) ; la tache montre l'ouverture du zoom.
+        /// </summary>
+        private void LebBox_PaintPosition(object sender, PaintEventArgs e)
+        {
+            if (_shownPan < 0 || _lightBitmap == null) return;
+
+            // Photo affichée en mode Zoom : centrée, proportions gardées
+            var box = LebBox.ClientSize;
+            var scale = Math.Min(box.Width / (float)_lightBitmap.Width, box.Height / (float)_lightBitmap.Height);
+            var imageLeft = (box.Width - _lightBitmap.Width * scale) / 2;
+            var imageTop = (box.Height - _lightBitmap.Height * scale) / 2;
+            var size = Math.Max(16f, _lightBitmap.Width * scale * 0.26f);
+            var area = new RectangleF(imageLeft + _lightBitmap.Width * scale - size, imageTop, size, size);
+
+            var g = e.Graphics;
+            var smoothing = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var background = new SolidBrush(Color.FromArgb(190, 25, 25, 25))) g.FillRectangle(background, area);
+            using (var pen = new Pen(Color.FromArgb(70, 255, 255, 255)))
+            {
+                g.DrawLine(pen, area.X + size / 2, area.Top + 1, area.X + size / 2, area.Bottom - 1);
+                g.DrawLine(pen, area.Left + 1, area.Y + size / 2, area.Right - 1, area.Y + size / 2);
+            }
+            using (var pen = new Pen(Color.FromArgb(140, 140, 140))) g.DrawRectangle(pen, area.X, area.Y, size - 1, size - 1);
+
+            var inset = 3f;
+            var x = area.X + inset + (size - 2 * inset) * _shownPan / 65535f;
+            var y = area.Y + inset + (size - 2 * inset) * _shownTilt / 65535f;
+            // Zoom 0 = faisceau large, 255 = serré
+            var radius = 1.5f + size * 0.28f * (255 - _shownZoom) / 255f;
+            var spot = new RectangleF(x - radius, y - radius, radius * 2, radius * 2);
+            var lit = !_displayedColor.IsEmpty && _displayedColor.R + _displayedColor.G + _displayedColor.B > 0;
+            var clip = g.Clip;
+            g.SetClip(RectangleF.Inflate(area, -1, -1));
+            if (lit)
+            {
+                using (var brush = new SolidBrush(Color.FromArgb(170, _displayedColor.R, _displayedColor.G, _displayedColor.B)))
+                {
+                    g.FillEllipse(brush, spot);
+                }
+            }
+            using (var pen = new Pen(Color.FromArgb(160, 255, 255, 255))) g.DrawEllipse(pen, spot);
+            using (var dot = new SolidBrush(Color.White)) g.FillEllipse(dot, x - 1.5f, y - 1.5f, 3, 3);
+            g.Clip = clip;
+            g.SmoothingMode = smoothing;
         }
 
         private int getEffectiveValue(LedChannel outputChannel)
@@ -315,11 +429,44 @@ namespace HLight
                     }
                     if (!hasDimmer()) value = (int)Math.Round(value * _effectLevel);
                     break;
+                case ChannelType.White:
+                    // Effet coloré : le blanc délaverait sa couleur
+                    if (_effectHasColor) value = 0;
+                    if (!hasDimmer()) value = (int)Math.Round(value * _effectLevel);
+                    break;
+                case ChannelType.ColorTemperature:
+                    // Blanc froid à chaud : coupé aussi sous un effet coloré
+                    if (_effectHasColor) value = 0;
+                    break;
+                case ChannelType.Hue:
+                case ChannelType.Saturation:
+                    // Mode HSI : la couleur de l'effet en teinte / saturation
+                    if (_effectHasColor)
+                    {
+                        LedColors.ToHueSaturation(_effectColor, out var hue, out var saturation);
+                        value = outputChannel.Type == ChannelType.Hue ? hue : saturation;
+                    }
+                    break;
                 case ChannelType.Dimmer:
                     value = (int)Math.Round(value * _effectLevel);
                     break;
             }
             return value;
+        }
+
+        /// <summary>
+        /// Couleur de sortie avant intensité : Teinte / Saturation (mode HSI),
+        /// sinon Rouge / Vert / Bleu avec le Blanc et la Temp. couleur (blanc froid à chaud) ajoutés.
+        /// </summary>
+        private Color baseColor()
+        {
+            if (findChannel(OutputLed.Channels, ChannelType.Hue) != null)
+            {
+                return LedColors.FromHueSaturation(getEffectiveValue(ChannelType.Hue), getEffectiveValue(ChannelType.Saturation));
+            }
+            return LedColors.Mix(getEffectiveValue(ChannelType.Red), getEffectiveValue(ChannelType.Green),
+                getEffectiveValue(ChannelType.Blue), getEffectiveValue(ChannelType.White),
+                getEffectiveValue(ChannelType.ColorTemperature));
         }
 
         private bool hasDimmer()
@@ -329,6 +476,10 @@ namespace HLight
 
         private int getEffectiveValue(ChannelType type)
         {
+            // Même adresse qu'une autre LED : l'aperçu montre ce qu'elle envoie réellement
+            var source = MirrorSource;
+            if (source != null && source != this && source.MirrorSource == null) return source.getEffectiveValue(type);
+
             var channel = findChannel(OutputLed.Channels, type);
             return channel == null ? 0 : ClampDmx(getEffectiveValue(channel));
         }
@@ -338,7 +489,14 @@ namespace HLight
             return type == ChannelType.Dimmer
                 || type == ChannelType.Red
                 || type == ChannelType.Green
-                || type == ChannelType.Blue;
+                || type == ChannelType.Blue
+                || type == ChannelType.White
+                || type == ChannelType.ColorTemperature
+                || type == ChannelType.Hue
+                || type == ChannelType.Saturation
+                || type == ChannelType.Pan
+                || type == ChannelType.Tilt
+                || type == ChannelType.Zoom;
         }
 
         private static LedChannel findChannel(List<LedChannel> channels, ChannelType type)
@@ -353,11 +511,6 @@ namespace HLight
         private static int ClampDmx(int value)
         {
             return value < 0 ? 0 : value > 255 ? 255 : value;
-        }
-
-        private Image setImageByType(LedType type)
-        {
-            return AppImages.Fixture(type);
         }
     }
 }

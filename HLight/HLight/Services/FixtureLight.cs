@@ -1,4 +1,5 @@
-﻿using System;
+﻿using HLight.Enums;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -14,14 +15,55 @@ namespace HLight.Services
     /// </summary>
     public sealed class FixtureLight
     {
-        private static readonly Dictionary<Image, FixtureLight> _cache = new Dictionary<Image, FixtureLight>();
+        private static readonly Dictionary<LedType, FixtureLight> _cache = new Dictionary<LedType, FixtureLight>();
 
-        // La face avant (lentille) occupe le quart haut-gauche des photos LPC007 : au-delà,
-        // les pixels clairs sont des reflets du boîtier ou l'étiquette du modèle.
-        private const float LensMaxX = 0.55f;
-        private const float LensMaxY = 0.555f;
-        private const int LedThreshold = 90;   // luminosité à partir de laquelle un pixel appartient à une LED
-        private const int LedFullAt = 170;     // luminosité où le pixel est entièrement « LED »
+        /// <summary>
+        /// Où chercher les LED sur la photo d'un modèle (coordonnées 0..1 de la photo) :
+        /// ailleurs, les pixels clairs sont des reflets du boîtier ou des étiquettes.
+        /// </summary>
+        private sealed class LensArea
+        {
+            public RectangleF Bounds;          // zone parcourue
+            public PointF[] Circles;           // si donnés : seuls les pixels dans un de ces cercles comptent
+            public float CircleRadius;         // rayon des cercles, en fraction de la largeur de la photo
+            public int Threshold;              // luminosité à partir de laquelle un pixel appartient à une LED
+            public int FullAt;                 // luminosité où le pixel est entièrement « LED »
+            public Image Reference;            // photo de référence pour la détection (null : la photo elle-même)
+        }
+
+        private static LensArea areaOf(LedType type)
+        {
+            switch (type)
+            {
+                case LedType.BeamWash7:
+                case LedType.BeamWash7Hsi:
+                    // Les 7 lentilles de la tête ; la plaque grise qui les entoure ne s'allume pas
+                    return new LensArea
+                    {
+                        Bounds = RectangleF.FromLTRB(0.3f, 0.07f, 0.72f, 0.5f),
+                        Circles = new[]
+                        {
+                            new PointF(0.410f, 0.154f), new PointF(0.576f, 0.149f),
+                            new PointF(0.324f, 0.289f), new PointF(0.478f, 0.287f), new PointF(0.642f, 0.287f),
+                            new PointF(0.395f, 0.421f), new PointF(0.545f, 0.421f),
+                        },
+                        CircleRadius = 0.061f,
+                        Threshold = 70,
+                        FullAt = 150,
+                    };
+                default:
+                    // La face avant occupe le quart haut-gauche des photos LPC007. Les deux photos
+                    // ont la même face avant ; seule LPC007-H porte une étiquette claire à côté :
+                    // la version sans étiquette sert de référence.
+                    return new LensArea
+                    {
+                        Bounds = new RectangleF(0, 0, 0.55f, 0.555f),
+                        Threshold = 90,
+                        FullAt = 170,
+                        Reference = AppImages.Lpc007,
+                    };
+            }
+        }
 
         private readonly int _width;
         private readonly int _height;
@@ -30,48 +72,52 @@ namespace HLight.Services
         private readonly float[] _ledWeight;   // 0..1 : part du pixel qui s'allume
         private readonly RectangleF _lens;
 
-        /// <summary>Calcul fait une seule fois par photo (les photos d'<see cref="AppImages"/> sont partagées).</summary>
-        public static FixtureLight For(Image fixture)
+        /// <summary>Calcul fait une seule fois par modèle (les photos d'<see cref="AppImages"/> sont partagées).</summary>
+        public static FixtureLight For(LedType type)
         {
-            if (!_cache.TryGetValue(fixture, out var light))
+            if (!_cache.TryGetValue(type, out var light))
             {
-                light = new FixtureLight(fixture);
-                _cache[fixture] = light;
+                light = new FixtureLight(AppImages.Fixture(type), areaOf(type));
+                _cache[type] = light;
             }
             return light;
         }
 
-        private FixtureLight(Image fixture)
+        private FixtureLight(Image fixture, LensArea area)
         {
             _width = fixture.Width;
             _height = fixture.Height;
             _pixels = readPixels(fixture);
 
-            // Les deux photos ont la même face avant ; seule LPC007-H porte une étiquette claire
-            // à côté. La version sans étiquette sert donc de référence quand elle a la même taille.
-            var reference = AppImages.Lpc007;
-            var referencePixels = reference != fixture && reference.Width == _width && reference.Height == _height
+            var reference = area.Reference;
+            var referencePixels = reference != null && reference != fixture
+                && reference.Width == _width && reference.Height == _height
                 ? readPixels(reference)
                 : _pixels;
 
-            var maxX = (int)(_width * LensMaxX);
-            var maxY = (int)(_height * LensMaxY);
+            var minX = (int)(_width * area.Bounds.Left);
+            var minY = (int)(_height * area.Bounds.Top);
+            var maxX = (int)(_width * area.Bounds.Right);
+            var maxY = (int)(_height * area.Bounds.Bottom);
+            var radius = area.CircleRadius * _width;
             var indexes = new List<int>();
             var weights = new List<float>();
             int left = maxX, top = maxY, right = 0, bottom = 0;
 
-            for (int y = 0; y <= maxY && y < _height; y++)
+            for (int y = minY; y <= maxY && y < _height; y++)
             {
-                for (int x = 0; x <= maxX && x < _width; x++)
+                for (int x = minX; x <= maxX && x < _width; x++)
                 {
+                    if (area.Circles != null && !inCircle(area.Circles, x, y, radius)) continue;
+
                     var argb = referencePixels[y * _width + x];
                     if ((argb >> 24 & 0xFF) < 200) continue;
 
                     var luminance = ((argb >> 16 & 0xFF) + (argb >> 8 & 0xFF) + (argb & 0xFF)) / 3;
-                    if (luminance < LedThreshold) continue;
+                    if (luminance < area.Threshold) continue;
 
                     indexes.Add(y * _width + x);
-                    weights.Add(Math.Min(1f, (luminance - LedThreshold) / (float)(LedFullAt - LedThreshold)));
+                    weights.Add(Math.Min(1f, (luminance - area.Threshold) / (float)(area.FullAt - area.Threshold)));
                     left = Math.Min(left, x);
                     top = Math.Min(top, y);
                     right = Math.Max(right, x);
@@ -83,7 +129,18 @@ namespace HLight.Services
             _ledWeight = weights.ToArray();
             _lens = right > left && bottom > top
                 ? RectangleF.FromLTRB(left, top, right + 1, bottom + 1)
-                : new RectangleF(0, 0, _width * LensMaxX, _height * LensMaxY);
+                : new RectangleF(minX, minY, maxX - minX, maxY - minY);
+        }
+
+        private bool inCircle(PointF[] circles, int x, int y, float radius)
+        {
+            foreach (var center in circles)
+            {
+                var dx = x - center.X * _width;
+                var dy = y - center.Y * _height;
+                if (dx * dx + dy * dy <= radius * radius) return true;
+            }
+            return false;
         }
 
         public Bitmap CreateBitmap()

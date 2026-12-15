@@ -13,13 +13,20 @@ namespace HLight.Services
         public static readonly Keys[] SceneKeys = { Keys.A, Keys.Z, Keys.E, Keys.R, Keys.T, Keys.Y, Keys.U, Keys.I, Keys.O, Keys.P };
         public static readonly Keys[] AnimationKeys = { Keys.Q, Keys.S, Keys.D, Keys.F, Keys.G, Keys.H, Keys.J, Keys.K, Keys.L, Keys.M };
 
+        // Groupe avec lyres : rangée du haut pour la partie Couleurs, rangée du milieu pour les Lyres
+        // (scènes ou animations selon l'onglet affiché)
+        public static Keys[] ColorKeys => SceneKeys;
+        public static Keys[] LyreKeys => AnimationKeys;
+
         public const Keys Help = Keys.F1;
         public const Keys Blackout = Keys.B;
         public const Keys PanicBlackout = Keys.Escape;
+        public const Keys Rest = Keys.V;
         public const Keys GroupFlash = Keys.X;
         public const Keys GroupOff = Keys.C;
         public const Keys PauseAll = Keys.Space;
         public const Keys SelectAllLeds = Keys.W;
+        public const Keys DeleteMarked = Keys.Delete;
 
         public static readonly IReadOnlyDictionary<EffectType, Keys> EffectKeys = new Dictionary<EffectType, Keys>
         {
@@ -51,6 +58,7 @@ namespace HLight.Services
                 case Keys.Enter: return "Entrée";
                 case Keys.PageUp: return "Page ↑";
                 case Keys.PageDown: return "Page ↓";
+                case Keys.Delete: return "Suppr";
                 default: return key.ToString();
             }
         }
@@ -99,7 +107,8 @@ namespace HLight.Services
                 new Entry("Ctrl+Y", "Rétablir (ou Ctrl+Maj+Z)")),
             new Section("Sortie",
                 new Entry(KeyName(Blackout), "Blackout : activer / désactiver"),
-                new Entry(KeyName(PanicBlackout), "Blackout immédiat")),
+                new Entry(KeyName(PanicBlackout), "Blackout immédiat"),
+                new Entry(KeyName(Rest), "Fondu au noir : éteindre progressivement, lyres à Pan 0 / Tilt 0 à pleine vitesse (encore : tout revient)")),
             new Section("Groupes",
                 new Entry(keys(GroupKeys), "Sélectionner le groupe 1 à 10 (numéro affiché à côté du nom)"),
                 new Entry(KeyName(GroupFlash), "Maintenir : flash du groupe sélectionné"),
@@ -110,6 +119,11 @@ namespace HLight.Services
                 new Entry(keys(SceneKeys), "Scène 1 à 10 de la page affichée (arrête l'animation, la lecture auto et les effets du groupe)"),
                 new Entry("Maj+" + KeyName(SceneKeys[0]), "Maintenir : flash de la scène"),
                 new Entry(keys(AnimationKeys), "Lancer l'animation 1 à 10 depuis le pas 1 (vitesse et fondu par défaut)"),
+                new Entry(keys(ColorKeys), "Groupe avec lyres : scène (ou animation, onglet Animations affiché) 1 à 10 des Couleurs"),
+                new Entry(keys(LyreKeys), "Groupe avec lyres : scène (ou animation, onglet Animations affiché) 1 à 10 des Lyres"),
+                new Entry("Ctrl+Clic", "Sur des scènes ou des animations : en sélectionner plusieurs"),
+                new Entry(KeyName(DeleteMarked), "Supprimer les scènes et animations sélectionnées"),
+                new Entry("Clic droit", "Sur une liste : supprimer, vider les scènes ou les animations (Couleurs ou Lyres)"),
                 new Entry(KeyName(TapTempo), "Pendant l'enregistrement d'une animation (« + ») : valider"),
                 new Entry("Retour arrière", "Pendant l'enregistrement : retirer le dernier pas")),
             new Section("Lumière principale",

@@ -156,6 +156,15 @@ namespace HLight
                 var names = group.LedKeys.Select(k => ledNames.TryGetValue(k, out var name) ? name : "");
                 prints[group.Key] = ShowSerializer.Fingerprint(group) + "\u001e" + string.Join("\u001f", names);
             }
+            // Partie Mouvements : rechargée avec son groupe (elle n'a pas de contrôle à elle dans la liste)
+            foreach (var part in document.Groups.Where(x => x.Parent != null))
+            {
+                if (prints.TryGetValue(part.Parent.Value, out var parentPrint) && prints.TryGetValue(part.Key, out var partPrint))
+                {
+                    prints[part.Parent.Value] = parentPrint + "\u001d" + partPrint;
+                }
+            }
+            foreach (var part in document.Groups.Where(x => x.Parent != null)) prints.Remove(part.Key);
             return prints;
         }
 
@@ -194,7 +203,9 @@ namespace HLight
                     fillFixturePalette();
                 }
 
-                refreshLedControls(leds);
+                var replaced = refreshLedControls(leds);
+                // LED dont le mode a changé : les groupes doivent pointer vers le nouveau contrôle
+                removeDeletedLedsFromGroups(replaced);
 
                 // Groupes : gardés si identiques, contenu rechargé s'ils ont changé (sans recréer
                 // le contrôle, coûteux), créés ou retirés s'ils apparaissent / disparaissent
@@ -246,8 +257,10 @@ namespace HLight
             return new HashSet<Guid>(first).SetEquals(second);
         }
 
-        private void refreshLedControls(List<Models.Led> leds)
+        /// <returns>Contrôles remplacés (LED dont le modèle / mode a changé), déjà retirés et libérés.</returns>
+        private List<HLedControl> refreshLedControls(List<Models.Led> leds)
         {
+            var replaced = new List<HLedControl>();
             var wanted = new HashSet<Guid>(leds.Select(x => x.Key));
 
             foreach (var ledControl in _ledControls.Where(x => !wanted.Contains(x.Led.Key)).ToList())
@@ -267,6 +280,13 @@ namespace HLight
                     insertLedInUniverseControl(led);
                     continue;
                 }
+                if (ledControl.Led.StoreLed?.Id != led.StoreLed?.Id)
+                {
+                    // Autre modèle (mode DMX) : d'autres canaux, le contrôle est recréé
+                    replaceLedControl(ledControl, led);
+                    replaced.Add(ledControl);
+                    continue;
+                }
                 // Valeurs des canaux non touchées : la LED garde ce qu'elle affiche en ce moment
                 if (ledControl.Led.Name != led.Name) ledControl.ChangeName(led.Name);
                 if (ledControl.Led.ChannelBegin != led.ChannelBegin) ledControl.ChangeChannel(led.ChannelBegin);
@@ -276,6 +296,23 @@ namespace HLight
                 if (ledControl.Location != location) ledControl.Location = location;
             }
             _leds = leds;
+            return replaced;
+        }
+
+        /// <summary>Recrée le contrôle d'une LED (nouveaux canaux) à la même place dans la liste et à l'écran.</summary>
+        private void replaceLedControl(HLedControl old, Models.Led led)
+        {
+            var index = _ledControls.IndexOf(old);
+            var zOrder = UniversePanel.Controls.GetChildIndex(old);
+            insertLedInUniverseControl(led);
+            var created = _ledControls[_ledControls.Count - 1];
+            _ledControls.RemoveAt(_ledControls.Count - 1);
+            _ledControls[index] = created;
+
+            UniversePanel.Controls.Remove(old);
+            UniversePanel.Controls.SetChildIndex(created, Math.Min(zOrder, UniversePanel.Controls.Count - 1));
+            created.SetSelected(old.IsSelected);
+            old.Dispose();
         }
 
         /// <summary>Crée le contrôle d'un groupe avec ses LED (à la fin de la liste des groupes).</summary>

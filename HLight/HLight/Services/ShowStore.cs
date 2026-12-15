@@ -1,7 +1,9 @@
 using HLight.Enums;
 using HLight.Models.Show;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace HLight.Services
 {
@@ -170,6 +172,9 @@ namespace HLight.Services
         private void setDocument(ShowDocument document, string filePath, bool isDirty)
         {
             document.Normalize();
+            AddMissingFixtures(document);
+            UpdateKnownFixtureChannels(document);
+            MovementGroups.SyncAll(document);
             Document = document;
             FilePath = filePath;
             IsDirty = isDirty;
@@ -253,24 +258,124 @@ namespace HLight.Services
         }
 
         /// <summary>
-        /// Show vide : un univers et les projecteurs connus (Par Led LPC007H et LPC007, 7 canaux).
+        /// Modèles de projecteurs connus, avec leurs canaux dans l'ordre DMX.
+        /// Propriété et non champ : <see cref="Current"/> crée un show avant l'initialisation des champs déclarés plus bas.
+        /// </summary>
+        private static (string Name, LedType Type, ChannelType[] Channels)[] KnownFixtures => new (string Name, LedType Type, ChannelType[] Channels)[]
+        {
+            ("Par Led LPC007H", LedType.LPC007H, ParLedChannels()),
+            ("Par Led LPC007", LedType.LPC007, ParLedChannels()),
+            // Lyre 7 × 40 W RGBW 4-en-1, mode standard « 17CH » sur l'afficheur (la notice en annonce 16) :
+            // le 17e canal doit faire partie de la lyre, sinon une autre LED patchée dessus la fait repartir
+            ("Beam Wash 7x40W RGBW", LedType.BeamWash7, new[]
+            {
+                ChannelType.Pan, ChannelType.PanFine, ChannelType.Tilt, ChannelType.TiltFine,
+                ChannelType.PanTiltSpeed, ChannelType.Dimmer, ChannelType.Strobe,
+                ChannelType.Red, ChannelType.Green, ChannelType.Blue, ChannelType.White,
+                // Ordre corrigé par rapport à la notice (qui inverse Zoom, Effet et Temp. couleur)
+                ChannelType.ColorTemperature, ChannelType.ColorMacro, ChannelType.Zoom,
+                ChannelType.Effect, ChannelType.Reset, ChannelType.Function
+            }),
+            // Même lyre en mode HSI 11 canaux : pas de Dimmer, R/V/B/Blanc, Macro, Effet ni CCT ;
+            // la couleur passe par Teinte / Saturation et l'intensité (canal 9) joue le rôle du Dimmer
+            ("Beam Wash 7x40W RGBW HSI", LedType.BeamWash7Hsi, new[]
+            {
+                ChannelType.Pan, ChannelType.PanFine, ChannelType.Tilt, ChannelType.TiltFine,
+                ChannelType.PanTiltSpeed, ChannelType.Strobe,
+                ChannelType.Hue, ChannelType.Saturation, ChannelType.Dimmer,
+                ChannelType.Zoom, ChannelType.Reset
+            }),
+        };
+
+        private static ChannelType[] ParLedChannels()
+        {
+            return new[]
+            {
+                ChannelType.Dimmer, ChannelType.Red, ChannelType.Green, ChannelType.Blue,
+                ChannelType.Strobe, ChannelType.SetProgram, ChannelType.Speed
+            };
+        }
+
+        /// <summary>
+        /// Show vide : un univers et les projecteurs connus (Par Led LPC007H et LPC007, Beam Wash standard et HSI).
         /// </summary>
         public static ShowDocument CreateDefaultDocument()
         {
             var document = new ShowDocument();
             document.Universes.Add(new UniverseData { Id = document.NewId(), Name = "Univers 1" });
-            document.Fixtures.Add(createParLed(document, "Par Led LPC007H", LedType.LPC007H));
-            document.Fixtures.Add(createParLed(document, "Par Led LPC007", LedType.LPC007));
+            AddMissingFixtures(document);
             return document;
         }
 
-        private static FixtureData createParLed(ShowDocument document, string name, LedType type)
+        /// <summary>
+        /// Ajoute à la bibliothèque du show les modèles connus qui n'y sont pas encore
+        /// (show enregistré avant l'arrivée d'un nouveau modèle, import MySQL).
+        /// </summary>
+        public static void AddMissingFixtures(ShowDocument document)
         {
-            var channelTypes = new[]
+            foreach (var known in KnownFixtures)
             {
-                ChannelType.Dimmer, ChannelType.Red, ChannelType.Green, ChannelType.Blue,
-                ChannelType.Strobe, ChannelType.SetProgram, ChannelType.Speed
-            };
+                var type = known.Type.ToString();
+                if (document.Fixtures.Any(x => x.Type == type)) continue;
+                document.Fixtures.Add(createFixture(document, known.Name, known.Type, known.Channels));
+            }
+        }
+
+        /// <summary>
+        /// Modèles connus dont la liste de canaux a été corrigée depuis l'enregistrement du show :
+        /// canaux remis dans l'ordre connu ; les valeurs des LED et de leurs scènes sont gardées
+        /// par type de canal (un canal nouveau vaut 0, un canal disparu est retiré).
+        /// </summary>
+        public static void UpdateKnownFixtureChannels(ShowDocument document)
+        {
+            foreach (var known in KnownFixtures)
+            {
+                var type = known.Type.ToString();
+                var wanted = known.Channels.Select(x => x.ToString()).ToList();
+                foreach (var fixture in document.Fixtures.Where(x => x.Type == type))
+                {
+                    var current = fixture.Channels.OrderBy(x => x.Number).Select(x => x.Type).ToList();
+                    if (current.SequenceEqual(wanted)) continue;
+
+                    fixture.ChannelCount = wanted.Count;
+                    fixture.Channels = wanted.Select((channelType, i) => new FixtureChannelData
+                    {
+                        Id = document.NewId(),
+                        Number = i + 1,
+                        Type = channelType
+                    }).ToList();
+
+                    var leds = document.Leds.Where(x => x.FixtureId == fixture.Id).ToList();
+                    var keys = new HashSet<Guid>(leds.Select(x => x.Key));
+                    foreach (var led in leds)
+                    {
+                        led.Channels = relayout(document, led.Channels, wanted);
+                    }
+                    foreach (var sceneLed in document.Groups.SelectMany(x => x.ScenePages).SelectMany(x => x.Scenes)
+                        .SelectMany(x => x.Leds).Where(x => keys.Contains(x.LedKey)))
+                    {
+                        // Une scène ne reçoit pas les canaux qu'elle n'avait pas (scènes Couleurs / Mouvements)
+                        var present = new HashSet<string>(sceneLed.Channels.Select(x => x.Type));
+                        sceneLed.Channels = relayout(document, sceneLed.Channels, wanted)
+                            .Where(x => present.Contains(x.Type)).ToList();
+                    }
+                }
+            }
+        }
+
+        private static List<ChannelValueData> relayout(ShowDocument document, List<ChannelValueData> channels, List<string> wanted)
+        {
+            return wanted.Select((channelType, i) => new ChannelValueData
+            {
+                Id = document.NewId(),
+                Number = i + 1,
+                Type = channelType,
+                Value = channels.FirstOrDefault(x => x.Type == channelType)?.Value ?? 0
+            }).ToList();
+        }
+
+        private static FixtureData createFixture(ShowDocument document, string name, LedType type, ChannelType[] channelTypes)
+        {
             var fixture = new FixtureData
             {
                 Id = document.NewId(),

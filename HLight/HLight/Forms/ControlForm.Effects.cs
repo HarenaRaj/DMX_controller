@@ -19,7 +19,7 @@ namespace HLight
         private void setupEffects()
         {
             // Vitesse propre aux effets : le fader Vitesse suit l'animation du groupe sélectionné
-            LiveEffects.StepMs = () => LiveTempo.IsDriving ? LiveTempo.StepMs : _masterPanel.EffectStepMs;
+            LiveEffects.StepMs = () => LiveTempo.Colors.IsDriving ? LiveTempo.Colors.StepMs : _masterPanel.EffectStepMs;
             _masterPanel.EffectClicked += toggleEffect;
             _masterPanel.StopEffectsClicked += (s, e) => stopAllEffects();
             this.FormClosed += (s, e) => LiveEffects.StopAll();
@@ -101,7 +101,8 @@ namespace HLight
         private static bool hasColorChannels(HLedControl ledControl)
         {
             return ledControl.Led.Channels.Any(x => x.Type == Enums.ChannelType.Red
-                || x.Type == Enums.ChannelType.Green || x.Type == Enums.ChannelType.Blue);
+                || x.Type == Enums.ChannelType.Green || x.Type == Enums.ChannelType.Blue
+                || x.Type == Enums.ChannelType.Hue);
         }
     }
 }

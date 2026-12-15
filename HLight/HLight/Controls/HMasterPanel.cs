@@ -34,6 +34,7 @@ namespace HLight.Controls
 
         private readonly Label _titleLabel;
         private readonly NoFocusButton _blackoutButton;
+        private readonly NoFocusButton _restButton;
         private readonly Label _helpLabel;
         private readonly Label _effectsTitle;
         private readonly Label _effectsHint;
@@ -89,9 +90,20 @@ namespace HLight.Controls
             };
             _blackoutButton.Click += (s, e) => LiveOutput.Blackout = !LiveOutput.Blackout;
 
+            // Fondu au noir : extinction progressive et lyres à Pan 0 / Tilt 0 (voir LiveOutput.Rest)
+            _restButton = new NoFocusButton
+            {
+                Location = new Point(10, _blackoutButton.Bottom + 8),
+                Size = new Size(BarWidth * 3, 40),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            _restButton.Click += (s, e) => LiveOutput.Rest = !LiveOutput.Rest;
+
             MainLights = new HMainLightPanel(BarWidth * 3)
             {
-                Location = new Point(10, _blackoutButton.Bottom + 14)
+                Location = new Point(10, _restButton.Bottom + 14)
             };
 
             Tempo = new HTempoPanel(BarWidth * 3)
@@ -181,6 +193,7 @@ namespace HLight.Controls
             Controls.Add(SpeedBar);
             Controls.Add(FadeBar);
             Controls.Add(_blackoutButton);
+            Controls.Add(_restButton);
             Controls.Add(MainLights);
             Controls.Add(Tempo);
             Controls.Add(_helpLabel);
@@ -194,7 +207,8 @@ namespace HLight.Controls
             LiveOutput.Changed += LiveOutput_Changed;
             LiveEffects.Changed += LiveEffects_Changed;
             // « au tempo » / durée du pas des effets
-            LiveTempo.Changed += (s, e) => updateLabels();
+            foreach (var clock in LiveTempo.Clocks) clock.Changed += (s, e) => updateLabels();
+            LiveTempo.TargetChanged += (s, e) => updateLabels();
             updateLabels();
             updateBlackoutButton();
             updateEffectButtons();
@@ -219,6 +233,10 @@ namespace HLight.Controls
         private void applyHints()
         {
             Hints.Set(GrandMasterBar, "Grand Master : intensité générale de toutes les LED");
+            Hints.Set(_restButton, $"Fondu au noir (touche {KeyboardShortcuts.KeyName(KeyboardShortcuts.Rest)}) : toutes les lumières s'éteignent en {LiveOutput.RestFadeMs / 1000} s\n" +
+                "et les lyres partent à Pan 0 / Tilt 0, moteurs à pleine vitesse.\n" +
+                "Encore une fois : les lumières reviennent progressivement, les lyres regagnent leur position à pleine vitesse.\n" +
+                "Le Blackout (B), lui, coupe tout instantanément.");
             Hints.Set(SpeedBar, "Vitesse de la lecture auto des scènes et de l'animation du groupe sélectionné\n(en haut = plus rapide)");
             Hints.Set(EffectSpeedBar, "Vitesse des effets (à droite = plus rapide)\nIndépendante du fader Vitesse des scènes et animations");
             Hints.Set(FadeBar, "Fondu : durée de la transition quand une scène ou une couleur change\n(en bas = instantané)");
@@ -280,13 +298,13 @@ namespace HLight.Controls
             FadeBar.ChannelLabel.Text = $"{ChanneTypeString.GetString(ChannelType.Fader)}\n{LiveOutput.FormatFadeTime(FadeTimeMs)}";
             // Synchro tempo : le fader Vitesse est sans effet, on montre le tempo tapé à la place
             var speed = SpeedBar.ChannelTrackBar;
-            SpeedBar.ChannelLabel.Text = LiveTempo.IsDriving
-                ? $"Vitesse\n{LiveTempo.FormatBpm()}"
+            SpeedBar.ChannelLabel.Text = LiveTempo.Target.IsDriving
+                ? $"Vitesse\n{LiveTempo.Target.FormatBpm()}"
                 : $"Vitesse\n{Math.Abs(speed.Value - speed.Maximum - speed.Minimum) / 1000.0:0.00} s";
             if (_effectSpeedLabel != null)
             {
-                _effectSpeedLabel.Text = LiveTempo.IsDriving
-                    ? $"Vitesse des effets : au tempo ({LiveTempo.FormatBpm()})"
+                _effectSpeedLabel.Text = LiveTempo.Colors.IsDriving
+                    ? $"Vitesse des effets : au tempo des couleurs ({LiveTempo.Colors.FormatBpm()})"
                     : $"Vitesse des effets : pas {EffectStepMs / 1000.0:0.00} s";
             }
         }
@@ -317,6 +335,28 @@ namespace HLight.Controls
                 _blackoutButton.FlatAppearance.BorderColor = Color.FromArgb(200, 30, 30);
             }
             _blackoutButton.FlatAppearance.BorderSize = 2;
+            updateRestButton();
+        }
+
+        private void updateRestButton()
+        {
+            var key = KeyboardShortcuts.KeyName(KeyboardShortcuts.Rest);
+            var palette = ThemeManager.Palette;
+            if (LiveOutput.Rest)
+            {
+                _restButton.Text = $"AU NOIR · LYRES AU REPOS ({key})";
+                _restButton.BackColor = palette.Text;
+                _restButton.ForeColor = palette.Surface;
+                _restButton.FlatAppearance.BorderColor = palette.Text;
+            }
+            else
+            {
+                _restButton.Text = $"Fondu au noir ({key})";
+                _restButton.BackColor = palette.Surface;
+                _restButton.ForeColor = palette.Text;
+                _restButton.FlatAppearance.BorderColor = palette.Border;
+            }
+            _restButton.FlatAppearance.BorderSize = 2;
         }
 
         protected override void Dispose(bool disposing)

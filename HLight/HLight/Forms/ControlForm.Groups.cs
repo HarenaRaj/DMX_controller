@@ -95,7 +95,8 @@ namespace HLight
         private void turnOffAllGroups()
         {
             if (_groupControls.Count == 0) return;
-            foreach (var groupControl in _groupControls.ToList())
+            // Couleurs et mouvements (les lyres s'arrêtent où elles sont)
+            foreach (var groupControl in _groupControls.SelectMany(x => x.Parts).ToList())
             {
                 groupControl.TurnOff();
             }

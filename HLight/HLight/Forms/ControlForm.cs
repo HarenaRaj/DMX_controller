@@ -88,6 +88,8 @@ namespace HLight
         private const int DmxBaudRate = 250000;
         private DmxConnection _dmxConnection;
         private readonly byte[] _dmxUniverse = new byte[DmxSender.UniverseSize];
+        // LED du même modèle à la même adresse : mêmes valeurs, une seule sortie
+        private readonly LinkedLeds _linkedLeds = new LinkedLeds();
         // Horloge des fondus (crossfade) : TimerSerial fait avancer la sortie de toutes les LED
         private readonly Stopwatch _outputClock = Stopwatch.StartNew();
 
@@ -132,6 +134,7 @@ namespace HLight
             buildFileMenu();
             buildEditMenu();
             buildHelpMenu();
+            buildToolsMenu();
             buildThemeMenu();
             // Appliqué avant de créer les contrôles dynamiques : ceux ajoutés ensuite prennent le thème automatiquement
             ThemeManager.Apply(this);
@@ -165,6 +168,7 @@ namespace HLight
             _groupRepository = GroupRepository.GetInstance();
 
             _channelControl = new HChannelControl(_ledControls, _selectedLedControls, _groupControls);
+            _channelControl.ModeChangeRequested += ChannelControl_ModeChangeRequested;
             // Toujours affiché (message tant qu'aucune LED n'est sélectionnée)
             _channelControl.Visible = true;
             _channelControl.Dock = DockStyle.Bottom;
@@ -213,9 +217,9 @@ namespace HLight
             _masterPanel = new HMasterPanel { Dock = DockStyle.Right };
             _masterPanel.SpeedBar.ChannelTrackBar.ValueChanged += (s, e) =>
             {
-                foreach (var groupControl in _groupControls)
+                foreach (var groupControl in _groupControls.SelectMany(x => x.Parts))
                 {
-                    groupControl.TimerSpeed.Interval = autoSceneInterval();
+                    groupControl.TimerSpeed.Interval = autoSceneInterval(groupControl.Tempo);
                 }
             };
             _masterPanel.FadeBar.ChannelTrackBar.ValueChanged += (s, e) =>
@@ -224,6 +228,7 @@ namespace HLight
                 foreach (var ledControl in _ledControls)
                 {
                     ledControl.FadeTimeMs = LiveOutput.FadeTimeMs;
+                    ledControl.MoveFadeTimeMs = LiveOutput.FadeTimeMs;
                 }
             };
             LiveOutput.FadeTimeMs = _masterPanel.FadeTimeMs;
@@ -239,10 +244,12 @@ namespace HLight
         }
 
         /// <summary>Intervalle des scènes auto selon le fader Vitesse (vers le haut = plus rapide).</summary>
-        private int autoSceneInterval()
+        /// <param name="clock">Horloge de la partie (Couleurs par défaut)</param>
+        private int autoSceneInterval(TempoClock clock = null)
         {
             // Synchro tempo : un pas = la division choisie du temps (ControlForm.Tempo.cs)
-            if (LiveTempo.IsDriving) return LiveTempo.StepMs;
+            clock = clock ?? LiveTempo.Colors;
+            if (clock.IsDriving) return clock.StepMs;
             var trackBar = _masterPanel.SpeedBar.ChannelTrackBar;
             return Math.Abs(trackBar.Value - trackBar.Maximum - trackBar.Minimum);
         }
@@ -330,7 +337,7 @@ namespace HLight
                 var newChannel = new LedChannel()
                 {
                     ChannelNumber = channel.ChannelNumber,
-                    Value = channel.Type == ChannelType.Dimmer ? 255 : 0,
+                    Value = defaultValue(channel.Type),
                     Type = channel.Type
                 };
                 newLed.Channels.Add(newChannel);
@@ -339,6 +346,18 @@ namespace HLight
             _ledRepository.InsertLed(newLed);
 
             insertLedInUniverseControl(newLed);
+        }
+
+        /// <summary>Valeur d'un canal d'une LED qu'on vient d'ajouter : allumée, lyre au centre.</summary>
+        private static int defaultValue(ChannelType type)
+        {
+            switch (type)
+            {
+                case ChannelType.Dimmer: return 255;
+                case ChannelType.Pan:
+                case ChannelType.Tilt: return 128;
+                default: return 0;
+            }
         }
 
         private void insertLedInUniverseControl(Led led)
@@ -539,6 +558,7 @@ namespace HLight
             if (_channelControl == null || _channelControl.IsDisposed)
             {
                 _channelControl = new HChannelControl(_ledControls, _selectedLedControls, _groupControls);
+                _channelControl.ModeChangeRequested += ChannelControl_ModeChangeRequested;
             }
             else
             {
@@ -575,10 +595,17 @@ namespace HLight
                 Name = "Groupe " + (this._groupControls.Count + 1)
             };
 
-            group.Id = this._groupRepository.InsertGroup(group);
-            insertGroupInGroupPanel(_selectedLedControls, group);
+            // Groupe et LED sélectionnées enregistrés ensemble (une étape d'Annuler) ; avant, les LED
+            // n'étaient qu'affichées dans le groupe et disparaissaient au rechargement du show
+            HGroupControl newGroupControl;
+            using (ShowStore.Current.BeginChange($"Ajouter le groupe « {group.Name} »"))
+            {
+                group.Id = this._groupRepository.InsertGroup(group);
+                insertGroupInGroupPanel(new List<HLedControl>(), group);
+                newGroupControl = _groupControls.Last();
+                newGroupControl.AddLeds(_selectedLedControls);
+            }
             // Le nouveau groupe devient le groupe actif
-            var newGroupControl = _groupControls.Last();
             newGroupControl.SelectGroup(true);
             GroupPanel.ScrollControlIntoView(newGroupControl);
         }
@@ -601,10 +628,47 @@ namespace HLight
 
         private void setSelectedGroups(List<HLedControl> selectedLeds)
         {
-            foreach (var groupControl in _groupControls)
+            foreach (var groupControl in _groupControls.SelectMany(x => x.Parts))
             {
                 groupControl.SelectedLedControls = selectedLeds;
             }
+        }
+
+        /// <summary>
+        /// Autre mode DMX pour la LED (lyre standard ↔ HSI) : le show convertit ses valeurs et ses scènes,
+        /// son contrôle est recréé avec les nouveaux canaux (même place, même sélection).
+        /// </summary>
+        private void ChannelControl_ModeChangeRequested(HLedControl ledControl, LedType mode)
+        {
+            var fixture = ShowStore.Current.Document.Fixtures.FirstOrDefault(x => x.Type == mode.ToString());
+            if (fixture == null || ledControl.IsDisposed) return;
+
+            // LED liées (même modèle, même adresse) : mêmes canaux, donc forcément le même mode.
+            // Sinon elles écriraient deux mises en page différentes sur les mêmes canaux.
+            var linked = _ledControls.Where(x => x == ledControl
+                || (x.Led.StoreLed?.Id == ledControl.Led.StoreLed?.Id && x.Led.ChannelBegin == ledControl.Led.ChannelBegin)).ToList();
+            var description = linked.Count > 1
+                ? $"Mode {LedModes.Name(mode)} pour {linked.Count} LED à l'adresse {ledControl.Led.ChannelBegin}"
+                : $"Mode {LedModes.Name(mode)} pour « {ledControl.Led.Name} »";
+            var changed = false;
+            using (ShowStore.Current.BeginChange(description))
+            {
+                foreach (var target in linked)
+                {
+                    changed |= _ledRepository.ChangeFixture(target.Led.Key, fixture.Id, description);
+                }
+            }
+            if (!changed) return;
+
+            using (new DrawingFreeze(UniversePanel))
+            {
+                var replaced = refreshLedControls(_ledRepository.GetLedsByUniverseId(_universe.Id));
+                removeDeletedLedsFromGroups(replaced);
+                initChannel();
+            }
+            StatusNotifier.Show(linked.Count > 1
+                ? $"{linked.Count} LED de l'adresse {ledControl.Led.ChannelBegin} en mode {LedModes.Name(mode)}"
+                : $"« {ledControl.Led.Name} » en mode {LedModes.Name(mode)}");
         }
 
         private void DeleteLedMenuItem_Click(object sender, EventArgs e)
@@ -742,7 +806,7 @@ namespace HLight
         private void PauseAllButton_Click(object sender, EventArgs e)
         {
             GroupCommandPanel.Visible = false;
-            foreach (var groupControl in _groupControls)
+            foreach (var groupControl in _groupControls.SelectMany(x => x.Parts).ToList())
             {
                 groupControl.StopAnimation();
                 groupControl.PauseAutoScene();
@@ -769,6 +833,12 @@ namespace HLight
                 e.Handled = true;
                 return;
             }
+            if (e.KeyCode == KeyboardShortcuts.Rest)
+            {
+                LiveOutput.Rest = !LiveOutput.Rest;
+                e.Handled = true;
+                return;
+            }
             if (e.KeyCode == PanicBlackoutKey)
             {
                 LiveOutput.Blackout = true;
@@ -784,7 +854,7 @@ namespace HLight
                 selectAllLeds();
             }
             // Enregistrement d'une animation : Entrée valide, Retour arrière retire le dernier pas
-            var capturingGroup = _groupControls.FirstOrDefault(x => x.IsCapturingAnimation);
+            var capturingGroup = _groupControls.SelectMany(x => x.Parts).FirstOrDefault(x => x.IsCapturingAnimation);
             if (capturingGroup != null && e.KeyCode == Keys.Enter && !e.Shift)
             {
                 capturingGroup.ValidateAnimationCapture();
@@ -816,6 +886,17 @@ namespace HLight
                 return;
             }
             if (_groupControls.Count == 0) return;
+
+            // Suppr : scènes et animations sélectionnées (Ctrl + clic), confirmées partie par partie
+            if (e.KeyCode == KeyboardShortcuts.DeleteMarked)
+            {
+                foreach (var markedPart in _groupControls.SelectMany(x => x.Parts).Where(x => x.HasMarks).ToList())
+                {
+                    markedPart.DeleteMarked();
+                }
+                e.Handled = true;
+                return;
+            }
 
             var groupIndex = Array.IndexOf(GroupKeys, e.KeyCode);
             if (groupIndex >= 0 && groupIndex < _groupControls.Count)
@@ -855,34 +936,62 @@ namespace HLight
                 return;
             }
 
-            var sceneIndex = Array.IndexOf(SceneKeys, e.KeyCode);
-            if (sceneIndex >= 0)
+            // Groupe avec lyres : A…P pour les Couleurs, Q…M pour les Lyres, scènes ou animations
+            // selon l'onglet affiché (scènes pendant l'enregistrement d'une animation)
+            if (currentSelectedGroup.HasLyreKeys)
             {
-                var selectedTabName = currentSelectedGroup.SceneTabControl.SelectedTab.Name;
-                var scenePage = currentSelectedGroup.Group.ScenePages.FirstOrDefault(x => x.Name == selectedTabName);
-                if (scenePage != null && sceneIndex < scenePage.Scenes.Count)
+                var colorIndex = Array.IndexOf(KeyboardShortcuts.ColorKeys, e.KeyCode);
+                var lyreIndex = Array.IndexOf(KeyboardShortcuts.LyreKeys, e.KeyCode);
+                if (colorIndex < 0 && lyreIndex < 0) return;
+                var keyPart = colorIndex >= 0 ? currentSelectedGroup : currentSelectedGroup.LyrePart;
+                var keyIndex = colorIndex >= 0 ? colorIndex : lyreIndex;
+                currentSelectedGroup.ActivatePart(keyPart);
+                if (currentSelectedGroup.ShowsAnimationTab && !keyPart.IsCapturingAnimation)
                 {
-                    var scene = scenePage.Scenes[sceneIndex];
-                    if (e.Shift)
-                    {
-                        // Maj + touche de scène : flash tant que la touche est maintenue
-                        currentSelectedGroup.BeginSceneFlash(scene);
-                        _keyFlashReleases[e.KeyCode] = () => currentSelectedGroup.EndSceneFlash(scene);
-                    }
-                    else
-                    {
-                        // Ajoutée aussi à l'animation si un enregistrement est en cours
-                        currentSelectedGroup.TriggerScene(scene);
-                    }
+                    if (keyIndex < keyPart.Animations.Count) keyPart.LaunchAnimation(keyPart.Animations[keyIndex]);
+                }
+                else
+                {
+                    triggerSceneKey(keyPart, keyIndex, e);
                 }
                 return;
             }
 
+            var part = currentSelectedGroup;
+            var sceneIndex = Array.IndexOf(SceneKeys, e.KeyCode);
+            if (sceneIndex >= 0)
+            {
+                triggerSceneKey(part, sceneIndex, e);
+                return;
+            }
+
             var animationIndex = Array.IndexOf(AnimationKeys, e.KeyCode);
-            if (animationIndex >= 0 && animationIndex < currentSelectedGroup.Animations.Count)
+            if (animationIndex >= 0 && animationIndex < part.Animations.Count)
             {
                 // Toujours depuis le pas 1, avec la vitesse et le fondu par défaut
-                currentSelectedGroup.PlayAnimation(currentSelectedGroup.Animations[animationIndex]);
+                part.LaunchAnimation(part.Animations[animationIndex]);
+            }
+        }
+
+        /// <summary>Scène n° <paramref name="sceneIndex"/> de la page affichée ; Maj : flash.</summary>
+        private void triggerSceneKey(HGroupControl part, int sceneIndex, KeyEventArgs e)
+        {
+            var selectedTabName = part.SceneTabControl.SelectedTab.Name;
+            var scenePage = part.Group.ScenePages.FirstOrDefault(x => x.Name == selectedTabName);
+            if (scenePage != null && sceneIndex < scenePage.Scenes.Count)
+            {
+                var scene = scenePage.Scenes[sceneIndex];
+                if (e.Shift)
+                {
+                    // Maj + touche de scène : flash tant que la touche est maintenue
+                    part.BeginSceneFlash(scene);
+                    _keyFlashReleases[e.KeyCode] = () => part.EndSceneFlash(scene);
+                }
+                else
+                {
+                    // Ajoutée aussi à l'animation si un enregistrement est en cours
+                    part.TriggerScene(scene);
+                }
             }
         }
 
@@ -906,7 +1015,7 @@ namespace HLight
         {
             _keyFlashReleases.Clear();
             _keysDown.Clear();
-            foreach (var groupControl in _groupControls)
+            foreach (var groupControl in _groupControls.SelectMany(x => x.Parts).ToList())
             {
                 groupControl.EndAllFlashes();
             }
@@ -953,6 +1062,7 @@ namespace HLight
 
         private void DmxConnection_StateChanged(object sender, EventArgs e)
         {
+            DmxLog.Note($"Interface DMX : {_dmxConnection.StatusMessage}");
             switch (_dmxConnection.State)
             {
                 case DmxConnectionState.Connected:
@@ -1006,10 +1116,14 @@ namespace HLight
             var now = _outputClock.ElapsedMilliseconds;
             // Tempo : pas des scènes auto et animations calés sur la musique
             LiveTempo.Update(now);
+            // Fondu au noir (bouton du Master, touche V)
+            LiveOutput.Update(now);
             // Effets (chenillard, arc-en-ciel...) posés par-dessus la sortie des LED
             LiveEffects.Apply(now);
             // Lumière principale (au-dessus des effets) : suit la liste des LED du show
             LiveMainLights.Apply(_ledControls, ShowStore.Current.Document.MainLights, now);
+            // Après effets et lumière principale : la LED qui en a un donne la sortie de son adresse
+            _linkedLeds.Apply(_ledControls);
             foreach (var ledControl in _ledControls)
             {
                 ledControl.UpdateOutput(now);
@@ -1019,7 +1133,9 @@ namespace HLight
 
             // Univers DMX construit à partir de l'adresse (ChannelBegin) de chaque LED
             Array.Clear(_dmxUniverse, 0, _dmxUniverse.Length);
-            foreach (var ledControl in _ledControls)
+            // LED de modèles différents sur les mêmes canaux : la dernière modifiée écrit en dernier,
+            // c'est elle qui part vers l'interface (et non celle qui est la dernière de la liste)
+            foreach (var ledControl in _ledControls.OrderBy(x => x.LastChangeMs))
             {
                 ledControl.WriteDmx(_dmxUniverse);
             }

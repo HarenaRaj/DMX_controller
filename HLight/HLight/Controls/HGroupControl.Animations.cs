@@ -1,4 +1,5 @@
-using HLight.Models;
+﻿using HLight.Models;
+using HLight.Enums;
 using HLight.Services;
 using MetroFramework;
 using MetroFramework.Controls;
@@ -43,14 +44,23 @@ namespace HLight.Controls
 
         private MetroLabel _stepsLabel, _animationInfoLabel, _liveInfoLabel, _captureLabel;
         private FlowLayoutPanel _stepsPanel;
-        private MetroButton _addStepsButton, _resetLiveButton, _saveDefaultButton, _captureValidateButton, _captureCancelButton;
+        private MetroButton _animationPlayPauseButton, _addStepsButton, _resetLiveButton, _saveDefaultButton, _captureValidateButton, _captureCancelButton;
         private Panel _capturePanel;
         private ToolStripMenuItem _stopAnimationMenuItem, _saveDefaultMenuItem, _addStepsMenuItem;
+
+        // Ligne « en direct » affichée / valeurs modifiées (Visible est faux quand l'onglet est caché)
+        private bool _liveRowShown, _liveModified;
 
         private HStepChip _dragChip;
         private Point _dragStart;
 
         public bool IsCapturingAnimation => _captureScenes != null;
+
+        // L'animation suit le tempo tapé seulement après un tap (ou la synchro) sur sa partie :
+        // lancée d'un clic, elle part toujours à sa vitesse par défaut
+        private bool _followsTempo;
+
+        private bool animationFollowsTempo => _followsTempo && Tempo.IsDriving;
 
         private bool isAnimationActive => _currentAnimation != null && (_isPlayAnimation || _isAnimationPaused);
 
@@ -63,6 +73,8 @@ namespace HLight.Controls
         private void setupAnimations()
         {
             AnimationPanel.WrapContents = true;
+            // Hauteur selon le nombre de rangées : pas de barre de défilement forcée
+            AnimationPanel.AutoScrollMinSize = Size.Empty;
 
             _stepsLabel = new MetroLabel { Text = "Pas :", FontSize = MetroLabelSize.Small, AutoSize = true };
             _stepsPanel = new FlowLayoutPanel
@@ -91,11 +103,20 @@ namespace HLight.Controls
             _resetLiveButton.Click += (s, e) => resetLiveToDefault();
             _saveDefaultButton = createSmallButton("Enregistrer", 80);
             _saveDefaultButton.Click += (s, e) => { if (_currentAnimation != null) saveLiveAsDefault(_currentAnimation); };
-            AnimationTabPage.Controls.AddRange(new Control[]
+            // Lecture / Pause aussi dans l'onglet des animations (même icône que celui des scènes)
+            _animationPlayPauseButton = new MetroButton
             {
-                _stepsLabel, _stepsPanel, _addStepsButton, _animationInfoLabel, _liveInfoLabel, _resetLiveButton, _saveDefaultButton
+                BackgroundImage = PlayPauseButton.BackgroundImage,
+                BackgroundImageLayout = ImageLayout.Zoom,
+                Size = PlayPauseButton.Size,
+                UseSelectable = true
+            };
+            _animationPlayPauseButton.Click += (s, e) => animationPlayPause();
+            _animationHost.Controls.AddRange(new Control[]
+            {
+                _animationPlayPauseButton, _stepsLabel, _stepsPanel, _addStepsButton, _animationInfoLabel, _liveInfoLabel, _resetLiveButton, _saveDefaultButton
             });
-            AnimationTabPage.Layout += (s, e) => layoutAnimationTab();
+            _animationHost.Layout += (s, e) => layoutAnimationTab();
 
             _capturePanel = new Panel { BackColor = Color.Transparent, Visible = false };
             _captureLabel = new MetroLabel
@@ -111,12 +132,12 @@ namespace HLight.Controls
             _captureCancelButton = createSmallButton("Annuler", 60);
             _captureCancelButton.Click += (s, e) => CancelAnimationCapture();
             _capturePanel.Controls.AddRange(new Control[] { _captureLabel, _captureValidateButton, _captureCancelButton });
-            SceneTabPage.Controls.Add(_capturePanel);
+            _sceneHost.Controls.Add(_capturePanel);
             _capturePanel.BringToFront();
-            SceneTabPage.Layout += (s, e) => layoutCapturePanel();
+            _sceneHost.Layout += (s, e) => layoutCapturePanel();
 
             _stopAnimationMenuItem = new ToolStripMenuItem("Arrêter l'animation");
-            _stopAnimationMenuItem.Click += (s, e) => StopAnimation();
+            _stopAnimationMenuItem.Click += (s, e) => stopLinkedAnimations();
             _saveDefaultMenuItem = new ToolStripMenuItem("Enregistrer vitesse et fondu actuels comme défaut");
             _saveDefaultMenuItem.Click += (s, e) => { if (_currentAnimationButton != null) saveLiveAsDefault(_currentAnimationButton.Animation); };
             _addStepsMenuItem = new ToolStripMenuItem("Ajouter des pas…");
@@ -125,9 +146,11 @@ namespace HLight.Controls
             AnimationContextMenu.Items.Insert(1, _saveDefaultMenuItem);
             AnimationContextMenu.Items.Insert(2, _addStepsMenuItem);
 
+            Hints.Set(_animationPlayPauseButton, "Pause / reprise de l'animation en cours\n" +
+                "Sans animation en cours : lance l'animation affichée dans l'éditeur");
             Hints.Set(_addStepsButton, "Ajouter des pas à la fin de cette animation\n(cliquez ensuite les scènes dans l'ordre)");
             Hints.Set(_resetLiveButton, "Revenir à la vitesse et au fondu par défaut (sans relancer)");
-            Hints.Set(_saveDefaultButton, "Garder la vitesse et le fondu en direct comme valeurs par défaut");
+            Hints.Set(_saveDefaultButton, "Garder la vitesse et le fondu en direct comme valeurs par défaut\n(pendant la synchro tempo : le pas du tempo)");
             Hints.Set(_captureValidateButton, "Créer l'animation avec les scènes choisies (ou « + », Entrée)");
             Hints.Set(_captureCancelButton, "Abandonner l'enregistrement de l'animation");
             Hints.Set(_captureLabel, "Enregistrement d'une animation : cliquez les scènes dans l'ordre voulu\n" +
@@ -166,7 +189,7 @@ namespace HLight.Controls
         /// <summary>
         /// Lance l'animation au pas 1 avec sa vitesse et son fondu par défaut, qu'elle tourne déjà ou non.
         /// </summary>
-        public void PlayAnimation(Animation animation)
+        public void PlayAnimation(Animation animation, int startStep = 0, bool showFirstStep = true)
         {
             if (animation == null) return;
             _editedAnimation = animation;
@@ -180,21 +203,29 @@ namespace HLight.Controls
             _currentAnimation = animation;
             _isPlayAnimation = true;
             _isAnimationPaused = false;
+            // Sa vitesse par défaut, pas le tempo tapé (un nouveau tap l'y recale)
+            _followsTempo = false;
+            // Lancée seule : pas de meneuse ni de décalage (un lancement commun des lyres les règle ensuite)
+            _followLead = null;
+            _stepOffset = 0;
+            _offsetStepTimer?.Stop();
+            _pendingLeadStep = -1;
             _liveSpeed = animation.Speed;
             _liveFader = animation.Fader;
-            _iAutoAnimation = 0;
+            _iAutoAnimation = animation.Scenes.Count > 0 ? Math.Max(0, startStep) % animation.Scenes.Count : 0;
             _lastAnimationStep = -1;
 
             PauseAutoScene();
             _isPlay = false;
             applyAnimationTiming();
-            syncMasterFaders();
+            // Les faders du Master suivent la partie qu'ils règlent (une lyre liée lancée par une autre ne les change pas)
+            if (isMasterTarget || _owner == null) syncMasterFaders();
             if (GroupCommandPanel != null) GroupCommandPanel.Visible = true;
 
             TimerAnimation.Stop();
             TimerAnimation.Start();
             // Pas 1 tout de suite, puis au rythme de la vitesse (ou du tempo)
-            TimerAnimation_Tick(null, EventArgs.Empty);
+            if (showFirstStep) TimerAnimation_Tick(null, EventArgs.Empty);
             refreshAnimationEditor();
         }
 
@@ -211,10 +242,34 @@ namespace HLight.Controls
             {
                 foreach (var ledControl in LedControls)
                 {
-                    ledControl.FadeTimeMs = LiveOutput.FadeTimeMs;
+                    setGroupFadeTime(ledControl, LiveOutput.FadeTimeMs);
                 }
             }
             refreshAnimationEditor();
+        }
+
+        /// <summary>
+        /// Lecture / Pause de l'onglet des animations : pause ou reprise de l'animation en cours,
+        /// sinon lance celle affichée dans l'éditeur (dernière cliquée).
+        /// </summary>
+        private void animationPlayPause()
+        {
+            if (isAnimationActive)
+            {
+                // Lyres liées : pause / reprise de toutes ensemble
+                if (lyresLinked) toggleLinkedPause();
+                else toggleAnimationPause();
+            }
+            else if (_editedAnimation != null)
+            {
+                LaunchAnimation(_editedAnimation);
+            }
+            else
+            {
+                StatusNotifier.Show(Animations.Count == 0
+                    ? $"{Group.Name} : créez d'abord une animation avec « + »"
+                    : $"{Group.Name} : cliquez une animation pour la lancer", isError: true);
+            }
         }
 
         /// <summary>Bouton Lecture / Pause pendant une animation : pause, puis reprise là où elle en était.</summary>
@@ -240,7 +295,16 @@ namespace HLight.Controls
         private void TimerAnimation_Tick(object sender, EventArgs e)
         {
             // Synchro tempo : les pas viennent de LiveTempo (HGroupControl.Tempo.cs)
-            if (sender is Timer && LiveTempo.IsDriving) return;
+            if (sender is Timer && animationFollowsTempo) return;
+            // Lyre liée : ses pas viennent de la lyre meneuse (HGroupControl.LyreModes.cs)
+            if (sender is Timer && followingLyreLead()) return;
+            showNextAnimationStep();
+            leadLyreFollowers();
+        }
+
+        /// <summary>Montre le pas <see cref="_iAutoAnimation"/> puis passe au suivant.</summary>
+        private void showNextAnimationStep()
+        {
             if (_currentAnimation == null || _currentAnimation.Scenes == null || _currentAnimation.Scenes.Count == 0) return;
             if (_iAutoAnimation >= _currentAnimation.Scenes.Count) _iAutoAnimation = 0;
             ChangeSceneChannel(_currentAnimation.Scenes[_iAutoAnimation]);
@@ -260,7 +324,7 @@ namespace HLight.Controls
             var fadeTimeMs = LiveOutput.FadeTimeFromFader(_liveFader);
             foreach (var ledControl in LedControls)
             {
-                ledControl.FadeTimeMs = fadeTimeMs;
+                setGroupFadeTime(ledControl, fadeTimeMs);
             }
         }
 
@@ -270,6 +334,25 @@ namespace HLight.Controls
             var bar = _channelMasterSpeedBar?.ChannelTrackBar;
             if (bar == null) return Math.Max(1, speed);
             return Math.Abs(speed - bar.Maximum - bar.Minimum);
+        }
+
+        /// <summary>
+        /// Position du fader Vitesse qui donne le pas du tempo actuel : « Enregistrer » pendant la synchro
+        /// garde ce rythme comme vitesse par défaut. Limitée à la course du fader.
+        /// </summary>
+        private int tempoSpeed(out bool clamped)
+        {
+            var bar = _channelMasterSpeedBar?.ChannelTrackBar;
+            var stepMs = Tempo.StepMs;
+            if (bar == null)
+            {
+                clamped = false;
+                return stepMs;
+            }
+            var speed = bar.Maximum + bar.Minimum - stepMs;
+            var limited = Math.Max(bar.Minimum, Math.Min(bar.Maximum, speed));
+            clamped = limited != speed;
+            return limited;
         }
 
         /// <summary>Faders Vitesse et Fondu du Master placés sur les valeurs en direct de l'animation.</summary>
@@ -296,19 +379,25 @@ namespace HLight.Controls
 
         private void masterSpeed_Changed()
         {
-            if (!isAnimationActive || s_syncingMasterFaders || !IsSelected) return;
+            if (!isAnimationActive || s_syncingMasterFaders || !isMasterTarget) return;
+            // Synchro tempo : le fader Vitesse est sans effet ; il ne doit pas non plus devenir la vitesse
+            // de l'animation quand la synchro s'arrête (elle reprend la sienne)
+            if (animationFollowsTempo) return;
             _liveSpeed = _channelMasterSpeedBar.ChannelTrackBar.Value;
             TimerAnimation.Interval = Math.Max(1, speedToInterval(_liveSpeed));
             refreshAnimationEditor();
+            // Lyres liées : même vitesse pour toutes, décalages rétablis une fois le fader relâché
+            if (lyresLinked) scheduleLyreResync(this);
         }
 
         private void masterFade_Changed()
         {
             if (!isAnimationActive) return;
-            if (!s_syncingMasterFaders && IsSelected)
+            if (!s_syncingMasterFaders && isMasterTarget)
             {
                 _liveFader = _channelFaderBar.ChannelTrackBar.Value;
                 refreshAnimationEditor();
+                if (lyresLinked) shareLinkedFade();
             }
             // Le fader Fondu vient d'être appliqué à toutes les LED (ControlForm) : chaque animation garde le sien
             applyAnimationFade();
@@ -322,6 +411,8 @@ namespace HLight.Controls
             applyAnimationTiming();
             syncMasterFaders();
             refreshAnimationEditor();
+            // Lyres liées : toutes reprennent cette vitesse et ce fondu
+            if (lyresLinked) _owner.resyncLyres(this);
             StatusNotifier.Show($"Animation {_currentAnimation.Name} : vitesse et fondu par défaut");
         }
 
@@ -344,6 +435,10 @@ namespace HLight.Controls
             }
             else return;
 
+            // Synchro tempo : c'est le tempo qu'on entend, pas la position du fader Vitesse (sans effet)
+            var clamped = false;
+            if (animationFollowsTempo) speed = tempoSpeed(out clamped);
+
             if (animation.Speed == speed && animation.Fader == fader)
             {
                 StatusNotifier.Show($"Animation {animation.Name} : ce sont déjà ses valeurs par défaut");
@@ -353,7 +448,8 @@ namespace HLight.Controls
             animation.Fader = fader;
             _animationRepository.UpdateAnimation(animation,
                 $"Vitesse et fondu par défaut de l'animation {animation.Name} (« {Group.Name} »)");
-            StatusNotifier.Show($"Animation {animation.Name} : nouvelles valeurs par défaut ({describeTiming(speed, fader)})");
+            StatusNotifier.Show($"Animation {animation.Name} : nouvelles valeurs par défaut ({describeDefault(speed, fader)})"
+                + (clamped ? " · tempo hors de la course du fader Vitesse, pas arrondi" : ""));
             refreshAnimationEditor();
         }
 
@@ -392,7 +488,8 @@ namespace HLight.Controls
                 PauseAutoScene();
                 _isPlay = false;
             }
-            if (LedControls.Any(x => x.HasEffect))
+            // Effets = couleurs : une scène de mouvement les laisse tourner
+            if (groupChannels != GroupChannels.Movements && LedControls.Any(x => x.HasEffect))
             {
                 stopped.Add("effets");
                 // Seulement sur les LED du groupe : un effet lancé sur d'autres LED continue chez elles
@@ -430,7 +527,7 @@ namespace HLight.Controls
             _captureScenes = new List<Scene>();
             _captureTarget = target;
             SelectGroup(true);
-            LedGroupTabControl.SelectedIndex = 1;
+            (_owner ?? this).LedGroupTabControl.SelectedIndex = 1;
             refreshCaptureVisuals();
             StatusNotifier.Show(target == null
                 ? $"{Group.Name} : nouvelle animation, cliquez les scènes dans l'ordre (toutes pages) · « + » ou Entrée : valider · Retour arrière : retirer le dernier pas"
@@ -478,7 +575,7 @@ namespace HLight.Controls
                 _editedAnimation = target;
                 StatusNotifier.Show($"Animation {target.Name} : {steps.Count} pas ajouté(s), {target.Scenes.Count} au total");
             }
-            LedGroupTabControl.SelectedIndex = 2;
+            (_owner ?? this).LedGroupTabControl.SelectedIndex = 2;
             refreshAnimationEditor();
         }
 
@@ -538,7 +635,7 @@ namespace HLight.Controls
             Hints.Set(AddAnimationButton, capturing
                 ? "Valider l'animation (Entrée)"
                 : "Nouvelle animation : cliquez ensuite les scènes dans l'ordre voulu\n(toutes pages, répétitions possibles) · « + » ou Entrée : valider");
-            SceneTabPage.PerformLayout();
+            _sceneHost.PerformLayout();
             // Bordure du groupe en rouge pendant l'enregistrement (OnPaint)
             Invalidate();
         }
@@ -570,16 +667,23 @@ namespace HLight.Controls
             rebuildStepChips();
 
             var modified = hasAnimation && animation == _currentAnimation && isLiveModified;
-            _liveInfoLabel.Visible = modified;
+            // Synchro tempo : le rythme entendu (tempo) peut être gardé comme vitesse par défaut
+            var tempoDiffers = hasAnimation && animation == _currentAnimation && isAnimationActive && animationFollowsTempo
+                && (tempoSpeed(out _) != animation.Speed || _liveFader != animation.Fader);
+            _liveRowShown = modified || tempoDiffers;
+            _liveModified = modified;
+            _liveInfoLabel.Visible = modified || tempoDiffers;
             _resetLiveButton.Visible = modified;
-            _saveDefaultButton.Visible = modified;
+            _saveDefaultButton.Visible = modified || tempoDiffers;
 
             if (hasAnimation)
             {
                 var state = animation != _currentAnimation ? "" : _isAnimationPaused ? " · en pause" : _isPlayAnimation ? " · en lecture" : "";
                 _animationInfoLabel.Text = $"Animation {animation.Name} · {animation.Scenes.Count} pas{state} · " +
-                    $"défaut : {describeTiming(animation.Speed, animation.Fader)}";
-                _liveInfoLabel.Text = modified ? $"En direct : {describeTiming(_liveSpeed, _liveFader)}" : "";
+                    $"défaut : {describeDefault(animation.Speed, animation.Fader)}";
+                _liveInfoLabel.Text = tempoDiffers
+                    ? $"Au tempo : pas {Tempo.StepMs / 1000.0:0.00} s · fondu {LiveOutput.FormatFadeTime(LiveOutput.FadeTimeFromFader(_liveFader))}"
+                    : modified ? $"En direct : {describeTiming(_liveSpeed, _liveFader)}" : "";
             }
             else
             {
@@ -589,7 +693,7 @@ namespace HLight.Controls
             }
 
             refreshAnimationButtons();
-            AnimationTabPage.PerformLayout();
+            _animationHost.PerformLayout();
         }
 
         private void refreshAnimationButtons()
@@ -609,12 +713,26 @@ namespace HLight.Controls
             var playing = TimerSpeed.Enabled || (_isPlayAnimation && TimerAnimation.Enabled);
             var icon = ThemeManager.Icon(playing ? AppImages.Pause : AppImages.Play);
             if (PlayPauseButton.BackgroundImage != icon) PlayPauseButton.BackgroundImage = icon;
+            if (_animationPlayPauseButton == null) return;
+            // Onglet des animations : l'icône ne suit que l'animation (pas la lecture auto des scènes)
+            var animationIcon = ThemeManager.Icon(_isPlayAnimation && TimerAnimation.Enabled ? AppImages.Pause : AppImages.Play);
+            if (_animationPlayPauseButton.BackgroundImage != animationIcon) _animationPlayPauseButton.BackgroundImage = animationIcon;
+        }
+
+        /// <summary>
+        /// Valeurs par défaut : toujours en secondes (c'est le rythme de l'animation sans synchro),
+        /// avec « au tempo » quand la synchro pilote les pas.
+        /// </summary>
+        private string describeDefault(int speed, int fader)
+        {
+            var step = $"pas {speedToInterval(speed) / 1000.0:0.00} s" + (animationFollowsTempo ? " (au tempo pendant la synchro)" : "");
+            return $"{step} · fondu {LiveOutput.FormatFadeTime(LiveOutput.FadeTimeFromFader(fader))}";
         }
 
         /// <summary>« pas 0,40 s · fondu 0,20 s » (le pas suit le tempo quand la synchro est active).</summary>
         private string describeTiming(int speed, int fader)
         {
-            var step = LiveTempo.IsDriving ? "pas au tempo" : $"pas {speedToInterval(speed) / 1000.0:0.00} s";
+            var step = animationFollowsTempo ? "pas au tempo" : $"pas {speedToInterval(speed) / 1000.0:0.00} s";
             return $"{step} · fondu {LiveOutput.FormatFadeTime(LiveOutput.FadeTimeFromFader(fader))}";
         }
 
@@ -762,39 +880,63 @@ namespace HLight.Controls
 
         /// <summary>
         /// Animations l'une sous l'autre : boutons des animations, pas de l'animation choisie,
-        /// puis ses valeurs (défaut et, si modifiées, en direct). Recalculé à chaque mise en page (DPI).
+        /// puis ses valeurs (défaut et, si modifiées, en direct). Recalculé à chaque mise en page (DPI)
+        /// et à chaque redimensionnement du groupe : animations et pas passent sur plusieurs lignes
+        /// tant qu'il y a de la place, sinon ils défilent.
         /// </summary>
         private void layoutAnimationTab()
         {
             if (_stepsPanel == null) return;
             const int gap = 4;
-            var page = AnimationTabPage;
+            var page = _animationHost;
             var left = AnimationPanel.Left;
             var top = AnimationPanel.Top;
             var labelLeft = AnimationLabel.Left;
-            var width = Math.Max(120, page.ClientSize.Width - left - 6);
             var lineHeight = 18;
+            var bottom = page.ClientSize.Height - 6;
 
-            var stepsWidth = width - _addStepsButton.Width - gap;
-            var chipsWidth = _stepsPanel.Controls.OfType<HStepChip>().Sum(x => x.Width + x.Margin.Horizontal);
-            var stepsHeight = HStepChip.ChipHeight + 2
-                + (chipsWidth > stepsWidth ? SystemInformation.HorizontalScrollBarHeight : 0);
+            // Lecture / Pause en haut à droite, à la taille de celui des scènes (mis à l'échelle)
+            var playSize = PlayPauseButton.Size;
+            setBounds(_animationPlayPauseButton, page.ClientSize.Width - playSize.Width - 6, top, playSize.Width, playSize.Height);
+            var width = Math.Max(120, _animationPlayPauseButton.Left - gap - left);
 
             var buttonRow = HMiniButton.ButtonSize + 6;
-            var below = _editedAnimation == null ? lineHeight * 2 : stepsHeight + gap + lineHeight + gap + HStepChip.ChipHeight;
-            var available = page.ClientSize.Height - top - gap - below - gap;
-            var animationsHeight = Math.Max(buttonRow, Math.Min(buttonRow * 2, available));
+            var animationRows = flowRows(AnimationPanel.Controls.Cast<Control>(), width);
 
+            if (_editedAnimation == null)
+            {
+                var info = lineHeight * 2;
+                var maxRows = Math.Max(1, (bottom - top - gap - info) / buttonRow);
+                var height = Math.Min(animationRows, maxRows) * buttonRow;
+                setBounds(AnimationPanel, left, top, width, height);
+                setLocation(AnimationLabel, labelLeft, top + (HMiniButton.ButtonSize - AnimationLabel.Height) / 2 + 3);
+                setBounds(_animationInfoLabel, labelLeft, top + height + gap, left + width - labelLeft, info);
+                return;
+            }
+
+            // Ligne « en direct » : texte à côté des boutons, ou au-dessus d'eux s'il n'y tient pas
+            var buttonsWidth = _saveDefaultButton.Width + (_liveModified ? gap + _resetLiveButton.Width : 0);
+            var liveTextWidth = _liveRowShown ? TextRenderer.MeasureText(_liveInfoLabel.Text ?? "", _liveInfoLabel.Font).Width + 8 : 0;
+            var liveOwnLine = _liveRowShown && liveTextWidth > width - buttonsWidth - gap;
+            var fixedHeight = gap + lineHeight + gap + HStepChip.ChipHeight + (liveOwnLine ? lineHeight + gap : 0);
+
+            // Pas : autant de lignes que nécessaire, puis animations ; le reste défile
+            var stepsWidth = width - _addStepsButton.Width - gap;
+            var stepRow = HStepChip.ChipHeight + 3;
+            var stepRows = flowRows(_stepsPanel.Controls.Cast<Control>(), stepsWidth);
+            var free = bottom - top - gap - fixedHeight;
+            var shownAnimationRows = Math.Max(1, Math.Min(animationRows, (free - stepRow) / buttonRow));
+            var shownStepRows = Math.Max(1, Math.Min(stepRows, (free - shownAnimationRows * buttonRow) / stepRow));
+            var wrapSteps = shownStepRows > 1 || stepRows == 1;
+            if (_stepsPanel.WrapContents != wrapSteps) _stepsPanel.WrapContents = wrapSteps;
+            var stepsHeight = shownStepRows * stepRow
+                + (!wrapSteps ? SystemInformation.HorizontalScrollBarHeight : 0);
+
+            var animationsHeight = shownAnimationRows * buttonRow;
             setBounds(AnimationPanel, left, top, width, animationsHeight);
             setLocation(AnimationLabel, labelLeft, top + (HMiniButton.ButtonSize - AnimationLabel.Height) / 2 + 3);
 
             var y = top + animationsHeight + gap;
-            if (_editedAnimation == null)
-            {
-                setBounds(_animationInfoLabel, labelLeft, y, left + width - labelLeft, lineHeight * 2);
-                return;
-            }
-
             setLocation(_stepsLabel, labelLeft, y + (HStepChip.ChipHeight - _stepsLabel.Height) / 2);
             setBounds(_stepsPanel, left, y, stepsWidth, stepsHeight);
             setBounds(_addStepsButton, left + width - _addStepsButton.Width, y, _addStepsButton.Width, HStepChip.ChipHeight);
@@ -803,12 +945,39 @@ namespace HLight.Controls
             setBounds(_animationInfoLabel, left, y, width, lineHeight);
             y += lineHeight + gap;
 
+            if (liveOwnLine)
+            {
+                setBounds(_liveInfoLabel, left, y, width, lineHeight);
+                y += lineHeight + gap;
+            }
             var right = left + width;
             right -= _saveDefaultButton.Width;
             setBounds(_saveDefaultButton, right, y, _saveDefaultButton.Width, HStepChip.ChipHeight);
             right -= gap + _resetLiveButton.Width;
             setBounds(_resetLiveButton, right, y, _resetLiveButton.Width, HStepChip.ChipHeight);
-            setBounds(_liveInfoLabel, left, y + (HStepChip.ChipHeight - lineHeight) / 2, Math.Max(40, right - gap - left), lineHeight);
+            if (!liveOwnLine)
+            {
+                var labelRight = _liveModified ? right - gap : _saveDefaultButton.Left - gap;
+                setBounds(_liveInfoLabel, left, y + (HStepChip.ChipHeight - lineHeight) / 2, Math.Max(40, labelRight - left), lineHeight);
+            }
+        }
+
+        /// <summary>Nombre de lignes d'un FlowLayoutPanel qui passe à la ligne, pour cette largeur.</summary>
+        private static int flowRows(IEnumerable<Control> controls, int width)
+        {
+            var rows = 1;
+            var x = 0;
+            foreach (var control in controls)
+            {
+                var w = control.Width + control.Margin.Horizontal;
+                if (x > 0 && x + w > width)
+                {
+                    rows++;
+                    x = 0;
+                }
+                x += w;
+            }
+            return rows;
         }
 
         private static void setLocation(Control control, int x, int y)

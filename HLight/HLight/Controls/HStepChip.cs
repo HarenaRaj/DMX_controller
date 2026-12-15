@@ -31,7 +31,7 @@ namespace HLight.Controls
             BackColor = Color.Transparent;
             Font = ChipFont;
             Height = ChipHeight;
-            Margin = new Padding(0, 0, 3, 0);
+            Margin = new Padding(0, 0, 3, 3);
             Cursor = Cursors.SizeWE;
             AllowDrop = true;
         }

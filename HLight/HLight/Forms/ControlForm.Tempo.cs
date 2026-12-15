@@ -1,5 +1,6 @@
 using HLight.Services;
 using System;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace HLight
@@ -7,6 +8,7 @@ namespace HLight
     /// <summary>
     /// Tap tempo : Entrée (ou le bouton TAP) en rythme sur la musique ; Maj+Entrée : synchro marche / arrêt.
     /// Avec la synchro, scènes auto, animations et effets suivent le tempo au lieu du fader Vitesse.
+    /// Deux tempos : Couleurs et Lyres ; le tap règle celui de la partie active du groupe sélectionné.
     /// </summary>
     public partial class ControlForm
     {
@@ -14,7 +16,7 @@ namespace HLight
         {
             _masterPanel.Tempo.TapClicked += (s, e) => tapTempo();
             // Nouveau tempo ou synchro changée : effets et minuteries des groupes à jour
-            LiveTempo.Changed += (s, e) => applyTempoToTimers();
+            foreach (var clock in LiveTempo.Clocks) clock.Changed += (s, e) => applyTempoToTimers();
         }
 
         /// <summary>Entrée : tap ; Maj+Entrée : synchro. Renvoie true si la touche est prise.</summary>
@@ -23,11 +25,12 @@ namespace HLight
             if (e.KeyCode != KeyboardShortcuts.TapTempo) return false;
             if (e.Shift)
             {
-                if (!LiveTempo.HasTempo) LiveTempo.SetBpm(120);
-                LiveTempo.Synced = !LiveTempo.Synced;
-                StatusNotifier.Show(LiveTempo.Synced
-                    ? $"Synchro tempo : {LiveTempo.FormatBpm()}, une scène tous les {LiveTempo.DivisionName(LiveTempo.Division)}"
-                    : "Synchro tempo arrêtée : retour au fader Vitesse");
+                var clock = LiveTempo.Target;
+                if (!clock.HasTempo) clock.SetBpm(120);
+                clock.Synced = !clock.Synced;
+                StatusNotifier.Show(clock.Synced
+                    ? $"Synchro tempo {clock.Name} : {clock.FormatBpm()}, une scène tous les {TempoClock.DivisionName(clock.Division)}"
+                    : $"Synchro tempo {clock.Name} arrêtée : retour au fader Vitesse");
             }
             else
             {
@@ -38,19 +41,20 @@ namespace HLight
 
         private void tapTempo()
         {
-            var measured = LiveTempo.Tap(_outputClock.ElapsedMilliseconds);
+            // Partie active du groupe sélectionné : Couleurs ou Lyres
+            var clock = LiveTempo.Target;
+            var measured = clock.Tap(_outputClock.ElapsedMilliseconds);
             StatusNotifier.Show(measured
-                ? $"Tempo : {LiveTempo.FormatBpm()} (synchro active)"
-                : LiveTempo.HasTempo ? $"Temps fort recalé ({LiveTempo.FormatBpm()})" : "Tap tempo : continuez à taper en rythme…");
+                ? $"Tempo {clock.Name} : {clock.FormatBpm()} (synchro active)"
+                : clock.HasTempo ? $"Tempo {clock.Name} : temps fort recalé ({clock.FormatBpm()})" : $"Tap tempo {clock.Name} : continuez à taper en rythme…");
         }
 
         private void applyTempoToTimers()
         {
             // Sans synchro, les minuteries reprennent la vitesse du fader ; avec, elles ne font qu'indiquer la lecture
-            var interval = autoSceneInterval();
-            foreach (var groupControl in _groupControls)
+            foreach (var groupControl in _groupControls.SelectMany(x => x.Parts))
             {
-                groupControl.TimerSpeed.Interval = Math.Max(1, interval);
+                groupControl.TimerSpeed.Interval = Math.Max(1, autoSceneInterval(groupControl.Tempo));
             }
         }
     }

@@ -167,6 +167,15 @@ namespace HLight.Models.Show
         [DataMember(Name = "leds", Order = 3)] public List<Guid> LedKeys { get; set; } = new List<Guid>();
         [DataMember(Name = "scenePages", Order = 4)] public List<ScenePageData> ScenePages { get; set; } = new List<ScenePageData>();
         [DataMember(Name = "animations", Order = 5)] public List<AnimationData> Animations { get; set; } = new List<AnimationData>();
+        /// <summary>Taille du groupe à l'écran, absente tant qu'il garde sa taille par défaut.</summary>
+        [DataMember(Name = "width", Order = 6, IsRequired = false, EmitDefaultValue = false)] public int Width { get; set; }
+        [DataMember(Name = "height", Order = 7, IsRequired = false, EmitDefaultValue = false)] public int Height { get; set; }
+        /// <summary>Partie Mouvements d'un groupe : clé du groupe (absent pour un groupe affiché).</summary>
+        [DataMember(Name = "parent", Order = 8, IsRequired = false, EmitDefaultValue = false)] public Guid? Parent { get; set; }
+        /// <summary>Option « Une liste par lyre » : une partie Lyres par lyre (sinon une pour toutes).</summary>
+        [DataMember(Name = "splitMovers", Order = 9, IsRequired = false, EmitDefaultValue = false)] public bool SplitMovers { get; set; }
+        /// <summary>Lecture des animations des lyres (LyreAnimationMode), absente : indépendantes.</summary>
+        [DataMember(Name = "lyreMode", Order = 10, IsRequired = false, EmitDefaultValue = false)] public string LyreMode { get; set; }
     }
 
     /// <summary>Page de scènes d'un groupe (onglets Bank1 à Bank8).</summary>

@@ -15,7 +15,16 @@ namespace HLight.Controls
         public List<HLedControl> SelectedLedControls { get; set; }
         public List<HLedControl> LedControls { get; set; }
         public Group Group { get; set; }
-        public MetroFramework.Controls.MetroPanel GroupCommandPanel { get; set; }
+        private MetroFramework.Controls.MetroPanel _groupCommandPanel;
+        public MetroFramework.Controls.MetroPanel GroupCommandPanel
+        {
+            get => _groupCommandPanel;
+            set
+            {
+                _groupCommandPanel = value;
+                foreach (var part in _movementParts) part.GroupCommandPanel = value;
+            }
+        }
         public bool IsSelected { get; set; }
 
         public List<Animation> Animations { get; set; }
@@ -45,6 +54,8 @@ namespace HLight.Controls
             { ChannelType.Red, 255 },
             { ChannelType.Green, 255 },
             { ChannelType.Blue, 255 },
+            { ChannelType.White, 255 },
+            { ChannelType.Saturation, 0 },   // mode HSI : saturation nulle = blanc
         };
         private readonly object _groupFlashSource = new object();
         // Flashs en cours (source → LED concernées), pour toujours les relâcher sur les bonnes LED
@@ -56,6 +67,7 @@ namespace HLight.Controls
         public HGroupControl()
         {
             InitializeComponent();
+            setupParts();
             setupShortcuts();
             setupTempo();
             this.DoubleBuffered = true;
@@ -68,6 +80,8 @@ namespace HLight.Controls
             Group.ScenePages = new List<ScenePage>();
             Animations = new List<Animation>();
             setupAnimations();
+            setupSelection();
+            setupResize();
         }
 
         public HGroupControl(Group group,
@@ -96,6 +110,7 @@ namespace HLight.Controls
             _scenePageRepository = ScenePageRepository.GetInstance();
             _animationRepository = AnimationRepository.GetInstance();
             populateContent(selectedLedControls);
+            applyGroupSize();
         }
 
         /// <summary>Scènes, animations et LED du groupe (voir aussi ReloadContent).</summary>
@@ -130,6 +145,8 @@ namespace HLight.Controls
             }
             RefreshShortcuts();
             refreshAnimationEditor();
+            // Lyres du groupe : leurs scènes et animations de mouvement, sous celles des couleurs
+            syncMovementPart();
         }
 
         public void ChangeSceneChannel(Scene scene)
@@ -141,6 +158,8 @@ namespace HLight.Controls
                 {
                     foreach (var currentChannel in currentLed.Channels)
                     {
+                        // Groupe Couleurs / Mouvements : les autres canaux restent à l'autre groupe
+                        if (!includes(currentChannel.Type)) continue;
                         var channel = ledControl.Led.Channels.Where(x => x.Type == currentChannel.Type).FirstOrDefault();
                         if (channel == null) continue;
                         // Valeur enregistrée telle quelle : le Grand Master est appliqué à la sortie
@@ -151,8 +170,10 @@ namespace HLight.Controls
                 }
                 else
                 {
+                    // LED absente de la scène : éteinte, une lyre garde sa position
                     foreach (var channel in ledControl.Led.Channels)
                     {
+                        if (!includes(channel.Type) || keepsWhenOff(channel.Type)) continue;
                         channel.Value = 0;
                     }
                 }
@@ -185,8 +206,9 @@ namespace HLight.Controls
                 var values = new Dictionary<ChannelType, int>();
                 foreach (var channel in sceneLed.Channels)
                 {
-                    values[channel.Type] = channel.Value;
+                    if (includes(channel.Type)) values[channel.Type] = channel.Value;
                 }
+                if (values.Count == 0) continue;
                 flashes.Add(new KeyValuePair<HLedControl, IDictionary<ChannelType, int>>(ledControl, values));
             }
             beginFlash(scene, flashes);
@@ -272,6 +294,8 @@ namespace HLight.Controls
                     _groupRepository.AddLed(Group.Key, led.Led.Key);
                 }
             }
+            // Lyres ajoutées : partie Mouvements créée ou complétée
+            syncMovementPart();
             return newLeds.Count;
         }
 
@@ -304,13 +328,28 @@ namespace HLight.Controls
 
         private void AddSceneButton_Click(object sender, EventArgs e)
         {
+            // Groupe avec lyres : scène des couleurs ou des mouvements
+            if (_partsShown)
+            {
+                ThemeManager.Apply(_addSceneMenu);
+                _addSceneMenu.Show(AddSceneButton, new Point(0, AddSceneButton.Height));
+                return;
+            }
+            addScene();
+        }
+
+        private void addScene()
+        {
             if (LedControls.Count == 0)
             {
                 StatusNotifier.Show($"{Group.Name} : ajoutez au moins une LED au groupe", isError: true);
             }
             else
             {
-                LedGroupTabControl.SelectedIndex = 1;
+                (_owner ?? this).LedGroupTabControl.SelectedIndex = 1;
+                // La partie où la scène est ajoutée devient la partie active
+                _owner?.setActivePart(this);
+                if (_owner == null) setActivePart(null);
                 // Page de scènes éventuellement créée + scène = une seule étape d'annulation
                 using (ShowStore.Current.BeginChange())
                 {
@@ -321,6 +360,12 @@ namespace HLight.Controls
 
         private void insertNewScene()
         {
+            if (!LedControls.Any(x => x.Led.Channels.Any(c => includes(c.Type))))
+            {
+                StatusNotifier.Show($"{Group.Name} : aucune LED du groupe n'a de canal {ChannelFilter.Name(groupChannels).ToLower()}", isError: true);
+                return;
+            }
+
             ScenePage scenePage;
             if (Group.ScenePages.Any(x => x.Name == SceneTabControl.SelectedTab.Name))
             {
@@ -363,6 +408,8 @@ namespace HLight.Controls
                 };
                 foreach (var channel in led.Led.Channels)
                 {
+                    // Groupe Couleurs / Mouvements : la scène ne garde que ses canaux
+                    if (!includes(channel.Type)) continue;
                     var newChannel = new LedChannel()
                     {
                         ChannelNumber = channel.ChannelNumber,
@@ -372,7 +419,7 @@ namespace HLight.Controls
                     };
                     newLed.Channels.Add(newChannel);
                 }
-                scene.Leds.Add(newLed);
+                if (newLed.Channels.Count > 0) scene.Leds.Add(newLed);
             }
 
             _sceneRepository.InsertScene(scene);
@@ -432,8 +479,19 @@ namespace HLight.Controls
             var buttonScene = (HSceneButton)sender; 
             if (e.Button == MouseButtons.Right)
             {
-                SceneContextMenu.Show(buttonScene, 10, 10);
+                // Avant Show : le menu s'adapte à la scène cliquée (ou à la sélection)
                 _currentSceneButton = buttonScene;
+                SceneContextMenu.Show(buttonScene, 10, 10);
+            }
+            else if (e.Button == MouseButtons.Left && (Control.ModifierKeys & Keys.Control) == Keys.Control)
+            {
+                // Ctrl + clic : sélection de plusieurs scènes (à supprimer ensemble)
+                toggleMark(buttonScene);
+            }
+            else if (e.Button == MouseButtons.Left && _markedScenes.Count > 0)
+            {
+                ClearMarks();
+                TriggerScene(buttonScene.Scene);
             }
             else if ((Control.ModifierKeys & Keys.Shift) == Keys.Shift)
             {
@@ -479,7 +537,8 @@ namespace HLight.Controls
         public void TurnOff()
         {
             // Un effet (arc-en-ciel, chenillard...) rallumerait les LED
-            LiveEffects.Stop(LedControls);
+            // Effets = couleurs : un groupe Mouvements les laisse au groupe Couleurs
+            if (groupChannels != GroupChannels.Movements) LiveEffects.Stop(LedControls);
             StopAnimation();
             PauseAutoScene();
             _isPlay = false;
@@ -491,10 +550,20 @@ namespace HLight.Controls
                     || x.Type == ChannelType.Blue);
                 foreach (var channel in ledControl.Led.Channels)
                 {
+                    if (!includes(channel.Type)) continue;
                     if (channel.Type == ChannelType.Dimmer && hasColor) continue;
+                    // Une lyre éteinte reste où elle est : ne pas la renvoyer en position 0
+                    if (keepsWhenOff(channel.Type)) continue;
                     channel.Value = 0;
                 }
             }
+        }
+
+        private static bool keepsWhenOff(ChannelType type)
+        {
+            return type == ChannelType.Pan || type == ChannelType.PanFine
+                || type == ChannelType.Tilt || type == ChannelType.TiltFine
+                || type == ChannelType.PanTiltSpeed || type == ChannelType.Zoom;
         }
 
         private void OffButton_Click(object sender, EventArgs e)
@@ -509,6 +578,10 @@ namespace HLight.Controls
             updatePlayPauseIcon();
             this.AddAnimationButton.BackgroundImage = ThemeManager.Icon(AppImages.Add);
             updateSelectionVisual();
+            if (_sceneSeparator != null) _sceneSeparator.BackColor = ThemeManager.Palette.Border;
+            if (_animationSeparator != null) _animationSeparator.BackColor = ThemeManager.Palette.Border;
+            foreach (var part in _movementParts) part.ApplyTheme();
+            updateLyreModeLabel();
         }
 
         public void SelectGroup(bool select)
@@ -525,7 +598,9 @@ namespace HLight.Controls
                 }
             }
             // Les faders Vitesse et Fondu du Master montrent (et règlent) l'animation du groupe sélectionné
-            if (this.IsSelected && isAnimationActive) syncMasterFaders();
+            var active = ActivePart;
+            if (this.IsSelected && active.isAnimationActive) active.syncMasterFaders();
+            targetActiveTempo();
             updateSelectionVisual();
         }
 
@@ -548,7 +623,11 @@ namespace HLight.Controls
 
         private void SelectionTarget_MouseDown(object sender, MouseEventArgs e)
         {
+            // Partie Mouvements : son groupe reçoit les mêmes clics (ses listes sont dans ses onglets)
+            if (_owner != null) return;
             if (!IsSelected) SelectGroup(true);
+            var part = partAt(sender as Control);
+            if (part != null) setActivePart(part == this ? null : part);
         }
 
         /// <summary>
@@ -648,7 +727,7 @@ namespace HLight.Controls
         private void TimerSpeed_Tick(object sender, EventArgs e)
         {
             // Synchro tempo : les pas viennent de LiveTempo (HGroupControl.Tempo.cs)
-            if (sender is Timer && LiveTempo.IsDriving) return;
+            if (sender is Timer && Tempo.IsDriving) return;
             if (_currentPanel == null || _currentPanel.Controls.Count == 0) return;
             if (_iAuto >= _currentPanel.Controls.Count) _iAuto = 0;
             var sceneControl = (HSceneButton)_currentPanel.Controls[_iAuto];
@@ -689,45 +768,17 @@ namespace HLight.Controls
                 _stopAnimationMenuItem.Visible = buttonAnimation.Animation == _currentAnimation && isAnimationActive;
                 AnimationContextMenu.Show(buttonAnimation, 10, 10);
             }
+            else if (e.Button == MouseButtons.Left && (Control.ModifierKeys & Keys.Control) == Keys.Control)
+            {
+                // Ctrl + clic : sélection de plusieurs animations (à supprimer ensemble)
+                toggleMark(buttonAnimation);
+            }
             else if (e.Button == MouseButtons.Left)
             {
+                ClearMarks();
                 // Toujours depuis le pas 1, avec la vitesse et le fondu par défaut
-                PlayAnimation(buttonAnimation.Animation);
+                LaunchAnimation(buttonAnimation.Animation);
             }
-        }
-
-        private void DeleteSceneMenuItem_Click(object sender, EventArgs e)
-        {
-            if (!UserPrompts.ConfirmDelete(FindForm(),
-                $"Supprimer la scène {_currentSceneButton.Scene.Name} du groupe « {Group.Name} » ?\n" +
-                "Elle sera aussi retirée des animations qui l'utilisent.")) return;
-
-            _sceneRepository.DeleteScene(_currentSceneButton.Scene.Key);
-            _currentPanel = SceneTabControl.SelectedTab.Controls.OfType<FlowLayoutPanel>().First();
-            var scenePage = Group.ScenePages.Where(x => x.Name == SceneTabControl.SelectedTab.Name).FirstOrDefault();
-            scenePage.Scenes.Remove(_currentSceneButton.Scene);
-            _currentPanel.Controls.Remove(_currentSceneButton);
-            _currentSceneButton.Dispose();
-            removeSceneFromAnimations(_currentSceneButton.Scene);
-            RefreshShortcuts();
-        }
-
-        private void DeleteAnimationMenuItem_Click(object sender, EventArgs e)
-        {
-            if (!UserPrompts.ConfirmDelete(FindForm(),
-                $"Supprimer l'animation {_currentAnimationButton.Animation.Name} du groupe « {Group.Name} » ?")) return;
-
-            // Auparavant l'animation n'était retirée que de l'écran : elle revenait au redémarrage
-            var animation = _currentAnimationButton.Animation;
-            if (animation == _currentAnimation) StopAnimation();
-            if (animation == _captureTarget) CancelAnimationCapture();
-            _animationRepository.DeleteAnimation(animation.Key);
-            Animations.Remove(animation);
-            AnimationPanel.Controls.Remove(_currentAnimationButton);
-            _currentAnimationButton.Dispose();
-            _currentAnimationButton = null;
-            RefreshShortcuts();
-            refreshAnimationEditor();
         }
 
         private void DeleteLedMenuItem_Click(object sender, EventArgs e)
@@ -740,6 +791,7 @@ namespace HLight.Controls
             this.LedPanel.Controls.Remove(_currentLedLabel);
             LedControls.Remove(_currentLedLabel.LedControl);
             Group.Leds.Remove(_currentLedLabel.LedControl.Led);
+            syncMovementPart();
         }
 
         private void DeleteGroupButton_Click(object sender, EventArgs e)
@@ -780,6 +832,7 @@ namespace HLight.Controls
         private void NameGroupText_TextChanged(object sender, EventArgs e)
         {
             _groupRepository.UpdateName(Group.Key, NameGroupText.Text);
+            if (_owner == null) refreshMovementPartNames();
         }
 
         private void SceneTabControl_SelectedIndexChanged(object sender, EventArgs e)

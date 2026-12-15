@@ -26,6 +26,18 @@ namespace HLight.Forms
         // Roue de couleur (LED RVB), à droite des faders
         private HColorPicker _colorPicker;
 
+        // Mode DMX de la LED (lyre : standard / HSI), à droite du nom
+        private System.Windows.Forms.ComboBox _modeCombo;
+        private MetroFramework.Controls.MetroLabel _modeLabel;
+        private bool _updatingMode;
+
+        /// <summary>L'utilisateur a choisi un autre mode pour la LED (la fenêtre principale recrée son contrôle).</summary>
+        public event Action<HLedControl, LedType> ModeChangeRequested;
+
+        // Position et zoom (lyres), entre les faders et la roue de couleur
+        private HPanTiltPad _panTiltPad;
+        private const int PanelGap = 30;
+
         // Faders mis à jour par le programme : ne pas renvoyer la valeur aux LED
         private bool _updatingBars;
 
@@ -37,12 +49,38 @@ namespace HLight.Forms
         public HChannelControl()
         {
             InitializeComponent();
+            // Lyre à 17 canaux : les faders et la roue de couleur dépassent la largeur de l'écran
+            this.AutoScroll = true;
             _channelBars = new List<HTrackBar>();
             _ledRepository = LedRepository.GetInstance();
 
             _colorPicker = new HColorPicker { Visible = false };
             _colorPicker.ColorPicked += ColorPicker_ColorPicked;
             Controls.Add(_colorPicker);
+
+            _modeLabel = new MetroFramework.Controls.MetroLabel
+            {
+                AutoSize = true,
+                FontSize = MetroFramework.MetroLabelSize.Small,
+                Location = new System.Drawing.Point(490, 14),
+                Text = "Mode :",
+                Visible = false
+            };
+            _modeCombo = new System.Windows.Forms.ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new System.Drawing.Point(540, 9),
+                Width = 170,
+                Visible = false
+            };
+            _modeCombo.SelectedIndexChanged += ModeCombo_SelectedIndexChanged;
+            LedInfoPanel.Controls.Add(_modeLabel);
+            LedInfoPanel.Controls.Add(_modeCombo);
+            LedInfoPanel.Width = 720;
+
+            _panTiltPad = new HPanTiltPad { Visible = false };
+            _panTiltPad.PositionPicked += PanTiltPad_PositionPicked;
+            Controls.Add(_panTiltPad);
 
             _emptyLabel = new Label
             {
@@ -78,12 +116,14 @@ namespace HLight.Forms
                 ChannelNumeric.Text = selectedLedControls.First().Led.ChannelBegin.ToString();
                 NameText.Text = selectedLedControls.First().Led.Name;
             }
+            updateModeCombo();
 
             _emptyLabel.Visible = selectedLedControls.Count == 0;
             if (selectedLedControls.Count == 0)
             {
                 // Les faders d'une sélection précédente ne doivent plus rien piloter
                 _colorPicker.Visible = false;
+                _panTiltPad.Visible = false;
                 foreach (var bar in _channelBars) bar.Visible = false;
                 LedInfoPanel.Visible = false;
                 _emptyLabel.ForeColor = ThemeManager.Palette.MutedText;
@@ -113,10 +153,13 @@ namespace HLight.Forms
                         this.Controls.Add(bar);
                     }
 
-                    bar.Location = new System.Drawing.Point(FirstChannelBarX + (ChannelBarSpacing * i), ChannelBarTop);
+                    // Positions décalées du défilement en cours (Location est relatif à la zone visible)
+                    bar.Location = new System.Drawing.Point(
+                        FirstChannelBarX + (ChannelBarSpacing * i) + AutoScrollPosition.X,
+                        ChannelBarTop + AutoScrollPosition.Y);
                     bar.Id = reference.Key;
                     var trackBar = bar.ChannelTrackBar;
-                    trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, channel.Value));
+                    trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, toBar(channel.Type, channel.Value)));
                     bar.Visible = true;
                     shown.Add(channel.Type);
                 }
@@ -127,11 +170,23 @@ namespace HLight.Forms
                 }
 
                 // Roue de couleur : seulement si toutes les LED sélectionnées ont Rouge, Vert et Bleu
-                var hasColor = SelectedLedControls.All(x => hasChannel(x, ChannelType.Red)
-                    && hasChannel(x, ChannelType.Green) && hasChannel(x, ChannelType.Blue));
+                // ou Teinte / Saturation (mode HSI)
+                var hasColor = SelectedLedControls.All(x => LedColors.HasColor(x.Led.Channels));
+                // Pavé de position : seulement si toutes les LED sélectionnées ont Pan et Tilt
+                var hasPosition = SelectedLedControls.All(x => hasChannel(x, ChannelType.Pan)
+                    && hasChannel(x, ChannelType.Tilt));
+                var left = FirstChannelBarX + ChannelBarSpacing * reference.Channels.Count + 50 + AutoScrollPosition.X;
+                var top = ChannelBarTop + AutoScrollPosition.Y;
+                _panTiltPad.Visible = hasPosition;
+                if (hasPosition)
+                {
+                    _panTiltPad.Location = new System.Drawing.Point(left, top);
+                    left += _panTiltPad.Width + PanelGap;
+                    updatePanTiltPad();
+                }
+
                 _colorPicker.Visible = hasColor;
-                _colorPicker.Location = new System.Drawing.Point(
-                    FirstChannelBarX + ChannelBarSpacing * reference.Channels.Count + 50, ChannelBarTop);
+                _colorPicker.Location = new System.Drawing.Point(left, top);
                 if (hasColor)
                 {
                     _colorPicker.Color = colorOf(SelectedLedControls.Last());
@@ -151,24 +206,112 @@ namespace HLight.Forms
             foreach (var ledControl in SelectedLedControls)
             {
                 var channel = ledControl.Led.Channels.FirstOrDefault(x => x.Type == type);
-                if (channel != null) channel.Value = trackBar.Value;
+                if (channel != null) channel.Value = toBar(type, trackBar.Value);
             }
 
             if (_colorPicker.Visible && SelectedLedControls.Count > 0
-                && (type == ChannelType.Red || type == ChannelType.Green || type == ChannelType.Blue))
+                && (type == ChannelType.Red || type == ChannelType.Green || type == ChannelType.Blue
+                    || type == ChannelType.Hue || type == ChannelType.Saturation))
             {
                 _colorPicker.Color = colorOf(SelectedLedControls.Last());
             }
+            if (_panTiltPad.Visible) updatePanTiltPad();
+        }
+
+        /// <summary>Liste des modes : seulement pour une LED seule dont le projecteur a plusieurs modes.</summary>
+        private void updateModeCombo()
+        {
+            var ledControl = SelectedLedControls.Count == 1 ? SelectedLedControls[0] : null;
+            var type = ledControl?.Led?.StoreLed?.Type;
+            var modes = type.HasValue ? LedModes.Of(type.Value) : new LedType[0];
+            var visible = modes.Length > 1;
+            _modeLabel.Visible = visible;
+            _modeCombo.Visible = visible;
+            if (!visible) return;
+
+            _updatingMode = true;
+            try
+            {
+                _modeCombo.Items.Clear();
+                foreach (var mode in modes) _modeCombo.Items.Add(new ModeItem(mode));
+                _modeCombo.SelectedIndex = Array.IndexOf(modes, type.Value);
+            }
+            finally
+            {
+                _updatingMode = false;
+            }
+        }
+
+        private void ModeCombo_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_updatingMode || SelectedLedControls == null || SelectedLedControls.Count != 1) return;
+            if (!(_modeCombo.SelectedItem is ModeItem item)) return;
+            var ledControl = SelectedLedControls[0];
+            if (ledControl.Led.StoreLed.Type == item.Mode) return;
+            // Après l'événement : le remplacement de la LED remplit à nouveau cette liste
+            BeginInvoke((Action)(() => ModeChangeRequested?.Invoke(ledControl, item.Mode)));
+        }
+
+        private sealed class ModeItem
+        {
+            public LedType Mode { get; }
+            public ModeItem(LedType mode) { Mode = mode; }
+            public override string ToString() => LedModes.Name(Mode);
+        }
+
+        /// <summary>Position choisie sur le pavé : Pan / Tilt et leurs canaux fins, sur toutes les LED sélectionnées.</summary>
+        private void PanTiltPad_PositionPicked(int pan16, int tilt16)
+        {
+            var values = new[]
+            {
+                (ChannelType.Pan, pan16 >> 8), (ChannelType.PanFine, pan16 & 0xFF),
+                (ChannelType.Tilt, tilt16 >> 8), (ChannelType.TiltFine, tilt16 & 0xFF),
+            };
+            foreach (var ledControl in SelectedLedControls)
+            {
+                foreach (var (type, value) in values) setChannel(ledControl, type, value);
+            }
+
+            _updatingBars = true;
+            try
+            {
+                foreach (var (type, value) in values) setBar(type, value);
+            }
+            finally
+            {
+                _updatingBars = false;
+            }
+        }
+
+        /// <summary>Le pavé montre la dernière LED sélectionnée : position, zoom et couleur du faisceau.</summary>
+        private void updatePanTiltPad()
+        {
+            var ledControl = SelectedLedControls.LastOrDefault();
+            if (ledControl == null) return;
+            int value(ChannelType type) => Math.Max(0, Math.Min(255,
+                ledControl.Led.Channels.FirstOrDefault(x => x.Type == type)?.Value ?? 0));
+
+            // Couleur du faisceau (R/V/B + Blanc, ou Teinte / Saturation), à l'intensité du Dimmer (noir = éteint)
+            var full = LedColors.BaseColor(ledControl.Led.Channels) ?? System.Drawing.Color.White;
+            var dimmer = hasChannel(ledControl, ChannelType.Dimmer) ? value(ChannelType.Dimmer) : 255;
+            var color = System.Drawing.Color.FromArgb(full.R * dimmer / 255, full.G * dimmer / 255, full.B * dimmer / 255);
+
+            _panTiltPad.SetValues(value(ChannelType.Pan), value(ChannelType.PanFine),
+                value(ChannelType.Tilt), value(ChannelType.TiltFine), value(ChannelType.Zoom), color);
         }
 
         /// <summary>Couleur choisie : appliquée à toutes les LED sélectionnées, faders mis à jour.</summary>
         private void ColorPicker_ColorPicked(System.Drawing.Color color)
         {
+            // Mode HSI : la même couleur en teinte / saturation (la roue donne des couleurs pleines)
+            LedColors.ToHueSaturation(color, out var hue, out var saturation);
             foreach (var ledControl in SelectedLedControls)
             {
                 setChannel(ledControl, ChannelType.Red, color.R);
                 setChannel(ledControl, ChannelType.Green, color.G);
                 setChannel(ledControl, ChannelType.Blue, color.B);
+                setChannel(ledControl, ChannelType.Hue, hue);
+                setChannel(ledControl, ChannelType.Saturation, saturation);
             }
 
             _updatingBars = true;
@@ -177,11 +320,24 @@ namespace HLight.Forms
                 setBar(ChannelType.Red, color.R);
                 setBar(ChannelType.Green, color.G);
                 setBar(ChannelType.Blue, color.B);
+                setBar(ChannelType.Hue, hue);
+                setBar(ChannelType.Saturation, saturation);
             }
             finally
             {
                 _updatingBars = false;
             }
+            if (_panTiltPad.Visible) updatePanTiltPad();
+        }
+
+        /// <summary>
+        /// Valeur DMX ↔ position du fader. Vitesse moteurs des lyres : 0 = rapide, 255 = lent ;
+        /// le fader est inversé pour que « en haut = plus rapide », comme le fader Vitesse du Master.
+        /// (La conversion est sa propre inverse.)
+        /// </summary>
+        private static int toBar(ChannelType type, int value)
+        {
+            return type == ChannelType.PanTiltSpeed ? 255 - value : value;
         }
 
         private void setBar(ChannelType type, int value)
@@ -189,7 +345,7 @@ namespace HLight.Forms
             var bar = _channelBars.FirstOrDefault(x => x.Type == type);
             if (bar == null) return;
             var trackBar = bar.ChannelTrackBar;
-            trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, value));
+            trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, toBar(type, value)));
         }
 
         private static void setChannel(HLedControl ledControl, ChannelType type, int value)
@@ -203,11 +359,10 @@ namespace HLight.Forms
             return ledControl.Led.Channels.Any(x => x.Type == type);
         }
 
+        /// <summary>Couleur montrée par la roue : R/V/B sans le Blanc, ou Teinte / Saturation.</summary>
         private static System.Drawing.Color colorOf(HLedControl ledControl)
         {
-            int value(ChannelType type) => Math.Max(0, Math.Min(255,
-                ledControl.Led.Channels.FirstOrDefault(x => x.Type == type)?.Value ?? 0));
-            return System.Drawing.Color.FromArgb(value(ChannelType.Red), value(ChannelType.Green), value(ChannelType.Blue));
+            return LedColors.BaseColor(ledControl.Led.Channels, withWhite: false) ?? System.Drawing.Color.Black;
         }
 
         private void NameText_TextChanged(object sender, System.EventArgs e)

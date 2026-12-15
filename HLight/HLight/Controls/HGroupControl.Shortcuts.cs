@@ -21,7 +21,7 @@ namespace HLight.Controls
             Layout += (s, e) => placeKeyBadge();
             // Bouton OFF élargi pour afficher sa touche : colonne de droite recalée dans l'onglet
             OffButton.Text = $"OFF ({KeyboardShortcuts.KeyName(KeyboardShortcuts.GroupOff)})";
-            SceneTabPage.Layout += (s, e) => layoutSceneColumn();
+            _sceneHost.Layout += (s, e) => layoutSceneColumn();
 
             Hints.Set(NameGroupText, "Nom du groupe");
             Hints.Set(AddLedButton, "Ajouter les LED sélectionnées à ce groupe\n(ou clic droit sur les LED → « Ajouter au groupe »)");
@@ -43,15 +43,23 @@ namespace HLight.Controls
         private void layoutSceneColumn()
         {
             var columnWidth = Math.Max(OffButton.Height * 2, TextRenderer.MeasureText(OffButton.Text, OffButton.Font).Width + 12);
-            var columnLeft = SceneTabPage.ClientSize.Width - 4 - columnWidth;
-            if (columnLeft < SceneLabel.Right + 60) return;
+            var columnLeft = _sceneHost.ClientSize.Width - 4 - columnWidth;
+            // Groupe redimensionné : les pages de scènes prennent toute la hauteur de l'onglet
+            var scenesHeight = Math.Max(OffButton.Bottom - SceneTabControl.Top, _sceneHost.ClientSize.Height - SceneTabControl.Top - 6);
+            if (columnLeft < SceneLabel.Right + 60)
+            {
+                setBounds(SceneTabControl, SceneTabControl.Left, SceneTabControl.Top, SceneTabControl.Width, scenesHeight);
+                return;
+            }
 
             setBounds(PlayPauseButton, columnLeft + (columnWidth - PlayPauseButton.Width) / 2, PlayPauseButton.Top, PlayPauseButton.Width, PlayPauseButton.Height);
             setBounds(AddAnimationButton, columnLeft + (columnWidth - AddAnimationButton.Width) / 2, AddAnimationButton.Top, AddAnimationButton.Width, AddAnimationButton.Height);
             setBounds(OffButton, columnLeft, OffButton.Top, columnWidth, OffButton.Height);
 
-            var scenesLeft = Math.Min(SceneTabControl.Left, SceneLabel.Right + 6);
-            setBounds(SceneTabControl, scenesLeft, SceneTabControl.Top, columnLeft - 4 - scenesLeft, SceneTabControl.Height);
+            // Juste à droite du libellé (« Scènes : », « Couleurs : » ou « Lyres : ») ; recalculé à
+            // chaque fois (avant : Math.Min avec la position actuelle, qui ne pouvait que reculer)
+            var scenesLeft = sceneLabelsRight + 6;
+            setBounds(SceneTabControl, scenesLeft, SceneTabControl.Top, columnLeft - 4 - scenesLeft, scenesHeight);
         }
 
         private static void setBounds(Control control, int x, int y, int width, int height)
@@ -92,26 +100,30 @@ namespace HLight.Controls
                     var buttons = panel.Controls.OfType<HSceneButton>().ToList();
                     for (int i = 0; i < buttons.Count; i++)
                     {
-                        var key = KeyboardShortcuts.KeyName(KeyboardShortcuts.SceneKeys, i);
+                        // Groupe avec lyres : A…P pour les Couleurs, Q…M pour les Lyres
+                        var key = showsKeys ? KeyboardShortcuts.KeyName(sceneKeys, i) : null;
                         buttons[i].ShortcutText = key;
                         Hints.Set(buttons[i], $"Scène {buttons[i].Text}" +
                             (key != null ? $" : touche {key} (groupe sélectionné)" : "") +
                             "\nArrête l'animation, la lecture auto et les effets du groupe" +
                             "\nMaj + clic maintenu : flash" +
-                            "\nClic droit : supprimer");
+                            "\nCtrl + clic : sélectionner plusieurs scènes (puis clic droit → Supprimer, ou Suppr)" +
+                            "\nClic droit : supprimer, vider les scènes");
                     }
                 }
             }
 
             foreach (var button in AnimationPanel.Controls.OfType<HAnimationButton>())
             {
-                var key = KeyboardShortcuts.KeyName(KeyboardShortcuts.AnimationKeys, Animations?.IndexOf(button.Animation) ?? -1);
+                var key = showsKeys ? KeyboardShortcuts.KeyName(animationKeys, Animations?.IndexOf(button.Animation) ?? -1) : null;
                 button.ShortcutText = key;
                 Hints.Set(button, $"Animation {button.Text} : lancer depuis le pas 1, vitesse et fondu par défaut" +
                     (key != null ? $"\nTouche {key} (groupe sélectionné)" : "") +
                     "\nFaders Vitesse et Fondu du Master : réglage en direct (point orange : modifié)" +
-                    "\nClic droit : voir ses pas, arrêter, enregistrer comme défaut, supprimer");
+                    "\nCtrl + clic : sélectionner plusieurs animations (puis clic droit → Supprimer, ou Suppr)" +
+                    "\nClic droit : voir ses pas, arrêter, enregistrer comme défaut, supprimer, vider");
             }
+            foreach (var part in _movementParts) part.RefreshShortcuts();
         }
 
         /// <summary>Après ajout ou suppression d'un groupe : les numéros des autres changent.</summary>

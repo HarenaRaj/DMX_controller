@@ -1,4 +1,5 @@
-﻿using HLight.Models;
+﻿using HLight.Enums;
+using HLight.Models;
 using HLight.Models.Show;
 using HLight.Services;
 using System;
@@ -88,6 +89,68 @@ namespace HLight.Repositories
             if (led == null || led.Name == name) return;
             led.Name = name;
             Store.MarkChanged("Renommer une LED");
+        }
+
+        /// <summary>
+        /// Change le modèle de la LED (mode DMX d'une lyre : standard ↔ HSI). Ses valeurs et celles
+        /// de ses scènes sont converties : canaux communs repris, couleur R/V/B (+ Blanc) ↔ Teinte / Saturation.
+        /// Faux si rien n'a changé. L'interface doit recréer le contrôle de la LED (nouveaux canaux).
+        /// </summary>
+        public bool ChangeFixture(Guid key, int fixtureId, string description)
+        {
+            var document = Document;
+            var led = find(key);
+            var fixture = document.Fixtures.FirstOrDefault(x => x.Id == fixtureId);
+            if (led == null || fixture == null || led.FixtureId == fixtureId) return false;
+
+            led.FixtureId = fixtureId;
+            led.Channels = convertChannels(document, led.Channels, fixture);
+            foreach (var sceneLed in document.Groups.SelectMany(x => x.ScenePages).SelectMany(x => x.Scenes)
+                .SelectMany(x => x.Leds).Where(x => x.LedKey == key))
+            {
+                sceneLed.Channels = convertChannels(document, sceneLed.Channels, fixture, keepMissing: false);
+            }
+            Store.MarkChanged(description);
+            return true;
+        }
+
+        /// <param name="keepMissing">Faux pour une scène : un canal qu'elle n'avait pas n'est pas ajouté
+        /// (scène Couleurs ou Mouvements seulement)</param>
+        private static List<ChannelValueData> convertChannels(ShowDocument document, List<ChannelValueData> old, FixtureData fixture,
+            bool keepMissing = true)
+        {
+            int? valueOf(string type) => old.FirstOrDefault(x => x.Type == type)?.Value;
+            var color = LedColors.BaseColor(ShowMapping.ToLedChannels(old, 0));
+            var hue = 0;
+            var saturation = 0;
+            if (color.HasValue) LedColors.ToHueSaturation(color.Value, out hue, out saturation);
+
+            var result = new List<ChannelValueData>();
+            foreach (var channel in fixture.Channels.OrderBy(x => x.Number))
+            {
+                var type = ShowMapping.ParseChannelType(channel.Type);
+                var value = valueOf(channel.Type);
+                if (value == null && color.HasValue)
+                {
+                    switch (type)
+                    {
+                        case ChannelType.Hue: value = hue; break;
+                        case ChannelType.Saturation: value = saturation; break;
+                        case ChannelType.Red: value = color.Value.R; break;
+                        case ChannelType.Green: value = color.Value.G; break;
+                        case ChannelType.Blue: value = color.Value.B; break;
+                    }
+                }
+                if (value == null && !keepMissing) continue;
+                result.Add(new ChannelValueData
+                {
+                    Id = document.NewId(),
+                    Number = channel.Number,
+                    Type = channel.Type,
+                    Value = value ?? 0
+                });
+            }
+            return result;
         }
 
         /// <summary>Supprime la LED, et la retire des groupes et des scènes.</summary>
