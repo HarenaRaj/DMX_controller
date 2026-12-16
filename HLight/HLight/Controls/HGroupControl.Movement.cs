@@ -186,6 +186,7 @@ namespace HLight.Controls
 
         private void setSplitMovers(bool split)
         {
+            if (ShowLock.Refuse("changer « une liste par lyre »")) return;
             if (_owner != null || Group == null) return;
             if (!split)
             {

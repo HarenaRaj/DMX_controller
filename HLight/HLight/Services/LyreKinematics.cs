@@ -208,6 +208,33 @@ namespace HLight.Services
             panDegrees = (panDegrees % 360 + 360) % 360;
         }
 
+        /// <summary>
+        /// Direction de la scène (azimut, hauteur en degrés) d'un point du pavé (Pan 0 à 360°, Tilt depuis la verticale) :
+        /// le pavé est vu depuis la lyre, une lyre suspendue est retournée.
+        /// </summary>
+        public static void PadAim(LyreCalibrationData calibration, double panDegrees, double tiltDegrees, out double azimuth, out double elevation)
+        {
+            var c = Normalize(calibration);
+            var d = Direction(panDegrees, 90 - tiltDegrees);
+            if (c.Hanging) d = new Vec3(d.X, -d.Y, -d.Z);
+            Angles(d, out azimuth, out elevation);
+            // Faisceau dans l'axe : l'azimut ne veut rien dire, on garde celui du pavé
+            if (tiltDegrees < 0.5) azimuth = c.Hanging ? -panDegrees : panDegrees;
+            azimuth = (azimuth % 360 + 540) % 360 - 180;
+        }
+
+        /// <summary>Inverse de <see cref="PadAim"/> : point du pavé (Pan 0 à 360°, Tilt depuis la verticale) d'une direction.</summary>
+        public static void AimPad(LyreCalibrationData calibration, double azimuth, double elevation, out double panDegrees, out double tiltDegrees)
+        {
+            var c = Normalize(calibration);
+            var d = Direction(azimuth, elevation);
+            if (c.Hanging) d = new Vec3(d.X, -d.Y, -d.Z);
+            tiltDegrees = Math.Acos(clamp(d.Z, -1, 1)) / Rad;
+            var horizontal = Math.Sqrt(d.X * d.X + d.Y * d.Y);
+            panDegrees = horizontal < 1e-6 ? (c.Hanging ? -azimuth : azimuth) : Math.Atan2(-d.Y, d.X) / Rad;
+            panDegrees = (panDegrees % 360 + 360) % 360;
+        }
+
         /// <summary>Pan / Tilt (DMX 16 bits) d'une seule direction : position de test de la calibration.</summary>
         public static void PoseDmx(LyreCalibrationData calibration, double azimuth, double elevation, out int pan16, out int tilt16)
         {

@@ -378,7 +378,8 @@ namespace HLight.Controls
             if (_owner != null || Group == null || Group.LyreMode == mode) return false;
             cancelLyreLaunches();
             var reference = playingLyreReference();
-            if (persist) _groupRepository.SetLyreMode(Group.Key, mode);
+            // Verrouillé : le mode change en direct, sans être enregistré dans le show
+            if (persist && !ShowLock.IsLocked) _groupRepository.SetLyreMode(Group.Key, mode);
             Group.LyreMode = mode;
             foreach (var part in _movementParts) part.refreshLyreModeHints();
             if (mode == LyreAnimationMode.Independent)

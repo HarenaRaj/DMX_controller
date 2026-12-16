@@ -117,6 +117,7 @@ namespace HLight.Controls
         /// <summary>Touche Suppr : supprime les scènes et animations sélectionnées (après confirmation).</summary>
         public void DeleteMarked()
         {
+            if (ShowLock.Refuse("supprimer des scènes ou des animations")) return;
             var scenes = markedScenes;
             var animations = markedAnimations;
             if (scenes.Count == 0 && animations.Count == 0) return;
@@ -225,6 +226,7 @@ namespace HLight.Controls
 
         private void DeleteSceneMenuItem_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("supprimer des scènes")) return;
             var targets = sceneDeleteTargets();
             if (targets.Count == 0) return;
             var question = targets.Count == 1
@@ -245,6 +247,7 @@ namespace HLight.Controls
 
         private void DeleteAnimationMenuItem_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("supprimer des animations")) return;
             var targets = animationDeleteTargets();
             if (targets.Count == 0) return;
             var question = targets.Count == 1
@@ -263,6 +266,7 @@ namespace HLight.Controls
         /// <summary>« Vider les scènes » : toutes les pages de la partie.</summary>
         private void clearScenes()
         {
+            if (ShowLock.Refuse("vider les scènes")) return;
             var buttons = allSceneButtons().ToList();
             if (buttons.Count == 0) return;
             if (!UserPrompts.ConfirmDelete(FindForm(),
@@ -279,6 +283,7 @@ namespace HLight.Controls
         /// <summary>« Vider les animations » de la partie.</summary>
         private void clearAnimations()
         {
+            if (ShowLock.Refuse("vider les animations")) return;
             var buttons = AnimationPanel.Controls.OfType<HAnimationButton>().ToList();
             if (buttons.Count == 0) return;
             if (!UserPrompts.ConfirmDelete(FindForm(),

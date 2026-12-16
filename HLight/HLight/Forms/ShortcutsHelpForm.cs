@@ -15,7 +15,9 @@ namespace HLight.Forms
         public ShortcutsHelpForm()
         {
             Text = "Raccourcis clavier";
-            Size = new Size(960, 700);
+            // Aussi haute que l'écran le permet ; le reste défile
+            var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Size = new Size(Math.Min(960, screen.Width - 40), Math.Min(900, screen.Height - 40));
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
             MaximizeBox = false;
@@ -23,8 +25,35 @@ namespace HLight.Forms
             ShowInTaskbar = false;
             KeyPreview = true;
 
-            Controls.Add(new ShortcutsView { Dock = DockStyle.Fill });
+            // Liste dans une zone qui défile (molette, barre, flèches, Page préc. / suiv.)
+            var host = new ScrollHost { Dock = DockStyle.Fill, AutoScroll = true };
+            var view = new ShortcutsView { Location = Point.Empty };
+            host.Controls.Add(view);
+            void layoutView()
+            {
+                var width = host.ClientSize.Width - (host.VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth);
+                view.Size = new Size(Math.Max(200, width), view.MeasureHeight(Math.Max(200, width)));
+            }
+            host.Resize += (s, e) => layoutView();
+            var footer = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 24,
+                Text = "Molette ou flèches pour faire défiler · Échap ou F1 pour fermer",
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = new Font("Segoe UI", 9.5F)
+            };
+            Controls.Add(host);
+            Controls.Add(footer);
             ThemeManager.Apply(this);
+            footer.BackColor = ThemeManager.Palette.Surface;
+            footer.ForeColor = ThemeManager.Palette.MutedText;
+            host.BackColor = ThemeManager.Palette.Surface;
+            Shown += (s, e) =>
+            {
+                layoutView();
+                host.Focus();
+            };
 
             KeyDown += (s, e) =>
             {
@@ -32,8 +61,46 @@ namespace HLight.Forms
                 {
                     e.Handled = true;
                     Close();
+                    return;
                 }
+                int? delta = null;
+                switch (e.KeyCode)
+                {
+                    case Keys.Down: delta = 40; break;
+                    case Keys.Up: delta = -40; break;
+                    case Keys.PageDown: case Keys.Space: delta = host.ClientSize.Height - 40; break;
+                    case Keys.PageUp: delta = -(host.ClientSize.Height - 40); break;
+                    case Keys.Home: delta = int.MinValue / 2; break;
+                    case Keys.End: delta = int.MaxValue / 2; break;
+                }
+                if (delta == null) return;
+                e.Handled = true;
+                var y = Math.Max(0, Math.Min(view.Height, -host.AutoScrollPosition.Y + delta.Value));
+                host.AutoScrollPosition = new Point(0, y);
             };
+        }
+
+        /// <summary>Zone qui défile : la molette fonctionne même si le clic est sur la liste dessinée.</summary>
+        private sealed class ScrollHost : Panel
+        {
+            public ScrollHost()
+            {
+                SetStyle(ControlStyles.Selectable, true);
+                TabStop = true;
+            }
+
+            // Flèches : défilement (et non passage au contrôle suivant)
+            protected override bool IsInputKey(Keys keyData)
+            {
+                var key = keyData & Keys.KeyCode;
+                return key == Keys.Up || key == Keys.Down || base.IsInputKey(keyData);
+            }
+
+            protected override void OnMouseEnter(EventArgs e)
+            {
+                base.OnMouseEnter(e);
+                Focus();
+            }
         }
 
         /// <summary>Liste dessinée : touches en « pastilles », descriptions à droite, sur deux colonnes.</summary>
@@ -65,38 +132,72 @@ namespace HLight.Forms
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
                 var sections = KeyboardShortcuts.HelpSections;
-                var half = (sections.Count + 1) / 2;
                 var columnWidth = (Width - ColumnGap) / 2;
+                var half = splitIndex(g, sections, columnWidth);
                 drawColumn(g, sections.Take(half).ToList(), 0, columnWidth);
                 drawColumn(g, sections.Skip(half).ToList(), columnWidth + ColumnGap, columnWidth);
-
-                TextRenderer.DrawText(g, "Échap ou F1 pour fermer", TextFont, new Rectangle(0, Height - 22, Width, 22),
-                    palette.MutedText, TextFormatFlags.Right | TextFormatFlags.Bottom);
             }
 
-            private void drawColumn(Graphics g, IList<KeyboardShortcuts.Section> sections, int x, int width)
+            /// <summary>Hauteur de la liste pour cette largeur (la plus haute des deux colonnes).</summary>
+            public int MeasureHeight(int width)
             {
+                using (var g = CreateGraphics())
+                {
+                    var sections = KeyboardShortcuts.HelpSections;
+                    var columnWidth = (width - ColumnGap) / 2;
+                    var half = splitIndex(g, sections, columnWidth);
+                    return Math.Max(drawColumn(g, sections.Take(half).ToList(), 0, columnWidth, measureOnly: true),
+                        drawColumn(g, sections.Skip(half).ToList(), 0, columnWidth, measureOnly: true)) + 8;
+                }
+            }
+
+            /// <summary>Nombre de thèmes de la colonne de gauche : les deux colonnes les plus égales possible.</summary>
+            private int splitIndex(Graphics g, IReadOnlyList<KeyboardShortcuts.Section> sections, int columnWidth)
+            {
+                var best = (sections.Count + 1) / 2;
+                var bestHeight = int.MaxValue;
+                for (int i = 1; i < sections.Count; i++)
+                {
+                    var height = Math.Max(drawColumn(g, sections.Take(i).ToList(), 0, columnWidth, measureOnly: true),
+                        drawColumn(g, sections.Skip(i).ToList(), 0, columnWidth, measureOnly: true));
+                    if (height < bestHeight)
+                    {
+                        bestHeight = height;
+                        best = i;
+                    }
+                }
+                return best;
+            }
+
+            /// <summary>Dessine (ou mesure) une colonne de thèmes ; renvoie sa hauteur.</summary>
+            private int drawColumn(Graphics g, IList<KeyboardShortcuts.Section> sections, int x, int width, bool measureOnly = false)
+            {
+                if (sections.Count == 0) return 0;
                 var palette = ThemeManager.Palette;
                 // Colonne des touches : largeur de la plus longue
                 var keyWidth = sections.SelectMany(s => s.Entries).Max(entry => measureKeys(g, entry.Keys)) + 16;
                 var y = 0;
                 foreach (var section in sections)
                 {
-                    TextRenderer.DrawText(g, section.Title, TitleFont, new Point(x, y), palette.Text);
+                    if (!measureOnly) TextRenderer.DrawText(g, section.Title, TitleFont, new Point(x, y), palette.Text);
                     y += 28;
-                    using (var pen = new Pen(palette.Border)) g.DrawLine(pen, x, y - 4, x + width, y - 4);
+                    if (!measureOnly)
+                    {
+                        using (var pen = new Pen(palette.Border)) g.DrawLine(pen, x, y - 4, x + width, y - 4);
+                    }
 
                     foreach (var entry in section.Entries)
                     {
-                        drawKeys(g, entry.Keys, x, y);
+                        if (!measureOnly) drawKeys(g, entry.Keys, x, y);
                         var textBounds = new Rectangle(x + keyWidth, y + 2, width - keyWidth, 200);
                         var flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding;
-                        TextRenderer.DrawText(g, entry.Description, TextFont, textBounds, palette.Text, flags);
+                        if (!measureOnly) TextRenderer.DrawText(g, entry.Description, TextFont, textBounds, palette.Text, flags);
                         var textHeight = TextRenderer.MeasureText(g, entry.Description, TextFont, textBounds.Size, flags).Height;
                         y += Math.Max(ChipHeight, textHeight + 2) + RowGap;
                     }
                     y += 14;
                 }
+                return y;
             }
 
             // « Ctrl+Y / Ctrl+Maj+Z » : alternatives séparées par « ou », touches d'un combo par « + »

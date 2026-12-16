@@ -76,6 +76,12 @@ namespace HLight
                 showShortcutsHelp();
                 return true;
             }
+            // Ctrl+L : verrouiller / déverrouiller le show, même depuis un champ de saisie
+            if (keyData == ShowLock.Shortcut)
+            {
+                toggleShowLock();
+                return true;
+            }
             if (keyData == (Keys.Control | Keys.Z) || keyData == (Keys.Control | Keys.Y)
                 || keyData == (Keys.Control | Keys.Shift | Keys.Z))
             {
@@ -92,7 +98,7 @@ namespace HLight
 
         private void undo()
         {
-            if (_undoHistory == null) return;
+            if (_undoHistory == null || ShowLock.Refuse("annuler")) return;
             if (!_undoHistory.CanUndo)
             {
                 StatusNotifier.Show("Rien à annuler");
@@ -104,7 +110,7 @@ namespace HLight
 
         private void redo()
         {
-            if (_undoHistory == null) return;
+            if (_undoHistory == null || ShowLock.Refuse("rétablir")) return;
             if (!_undoHistory.CanRedo)
             {
                 StatusNotifier.Show("Rien à rétablir");

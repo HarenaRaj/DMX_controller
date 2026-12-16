@@ -214,7 +214,8 @@ namespace HLight.Services
         private static void saveActiveTempo()
         {
             var data = ActiveKey != null ? Find(ActiveKey.Value) : null;
-            if (data == null) return;
+            // Show verrouillé : le tempo tapé joue en direct, sans être enregistré dans l'ambiance
+            if (data == null || ShowLock.IsLocked) return;
             var colors = captureTempo(LiveTempo.Colors);
             var lyres = captureTempo(LiveTempo.Movements);
             if (sameTempo(colors, data.ColorsTempo) && sameTempo(lyres, data.LyresTempo)) return;

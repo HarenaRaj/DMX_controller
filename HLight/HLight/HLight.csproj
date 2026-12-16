@@ -153,6 +153,10 @@
       <DependentUpon>HGroupControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="Controls\HGroupControl.Steer.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Controls\HGroupControl.Movement.cs">
       <DependentUpon>HGroupControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
@@ -279,6 +283,7 @@
     <Compile Include="Services\LiveOutput.cs" />
     <Compile Include="Services\ShowSerializer.cs" />
     <Compile Include="Services\ShowStore.cs" />
+    <Compile Include="Services\ShowLock.cs" />
     <Compile Include="Services\StatusNotifier.cs" />
     <Compile Include="Services\AppImages.cs" />
     <Compile Include="Services\DrawingFreeze.cs" />
@@ -336,6 +341,14 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Services\LiveTempo.cs" />
+    <Compile Include="Forms\ControlForm.Lock.cs">
+      <DependentUpon>ControlForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Controls\HGroupControl.Lock.cs">
+      <DependentUpon>HGroupControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Forms\ControlForm.MainLights.cs">
       <DependentUpon>ControlForm.cs</DependentUpon>
       <SubType>Form</SubType>

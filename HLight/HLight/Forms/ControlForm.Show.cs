@@ -59,6 +59,7 @@ namespace HLight
 
             foreach (var led in _leds)
             {
+                startLyreDark(led);
                 insertLedInUniverseControl(led);
             }
 
@@ -67,6 +68,31 @@ namespace HLight
                 addGroupControl(group);
             }
             ResumeLayout();
+        }
+
+        /// <summary>
+        /// Lyre à l'ouverture du show : couleur éteinte (et non le blanc enregistré) et zoom au maximum (255),
+        /// jusqu'à ce qu'une scène ou une animation la règle. Le show n'est pas marqué modifié.
+        /// </summary>
+        private static void startLyreDark(Led led)
+        {
+            if (led?.Channels == null || !led.Channels.Any(x => x.Type == ChannelType.Pan || x.Type == ChannelType.Tilt)) return;
+            void set(ChannelType type, int value)
+            {
+                foreach (var channel in led.Channels.Where(x => x.Type == type)) channel.Value = value;
+            }
+            var hasRgb = led.Channels.Any(x => x.Type == ChannelType.Red || x.Type == ChannelType.Green || x.Type == ChannelType.Blue);
+            if (hasRgb)
+            {
+                foreach (var type in new[] { ChannelType.Red, ChannelType.Green, ChannelType.Blue, ChannelType.White,
+                    ChannelType.ColorTemperature, ChannelType.ColorMacro })
+                {
+                    set(type, 0);
+                }
+            }
+            // Mode HSI (pas de R/V/B) : l'intensité joue le rôle du Dimmer
+            else if (led.Channels.Any(x => x.Type == ChannelType.Hue)) set(ChannelType.Dimmer, 0);
+            set(ChannelType.Zoom, 255);
         }
 
         /// <summary>Palette des projecteurs disponibles (à gauche) : un clic ajoute une LED.</summary>
@@ -177,7 +203,7 @@ namespace HLight
             }
 
             var store = ShowStore.Current;
-            _showTitleLabel.Text = $"Show : {store.DisplayName}{(store.IsDirty ? " *" : "")}";
+            _showTitleLabel.Text = $"Show : {store.DisplayName}{(store.IsDirty ? " *" : "")}{(ShowLock.IsLocked ? "  🔒" : "")}";
             placeShowTitle();
         }
 
@@ -218,6 +244,7 @@ namespace HLight
 
         private void newShow()
         {
+            if (ShowLock.Refuse("créer un nouveau show")) return;
             if (!confirmDiscardChanges()) return;
             ShowStore.Current.NewShow();
             StatusNotifier.Show("Nouveau show");
@@ -225,6 +252,7 @@ namespace HLight
 
         private void openShow()
         {
+            if (ShowLock.Refuse("ouvrir un autre show")) return;
             if (!confirmDiscardChanges()) return;
             using (var dialog = new OpenFileDialog
             {

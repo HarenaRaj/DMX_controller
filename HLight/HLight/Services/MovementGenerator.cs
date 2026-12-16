@@ -220,6 +220,16 @@ namespace HLight.Services
         }
 
         /// <summary>
+        /// Inverse de <see cref="AimOf"/> : règle la direction visée du mouvement pour que la lyre de rang
+        /// <paramref name="rank"/> vise <paramref name="azimuth"/> / <paramref name="elevation"/> (lyre en miroir : symétrique).
+        /// </summary>
+        public static void SetAimFor(MovementData m, int rank, int count, double azimuth, double elevation)
+        {
+            m.Azimuth = Math.Round(isMirrored(m, rank, count) ? wrap180(-azimuth) : wrap180(azimuth), 1);
+            m.Elevation = Math.Round(clamp(elevation, -90, 90), 1);
+        }
+
+        /// <summary>
         /// Direction du faisceau de la lyre de rang <paramref name="rank"/> sur <paramref name="count"/>, à l'avancement
         /// <paramref name="progress"/> du tour (0 à 1). La forme est tracée autour de la direction visée, comme vue
         /// depuis la lyre : un cercle reste un cercle où qu'il vise.

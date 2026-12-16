@@ -137,7 +137,7 @@ namespace HLight.Controls
             protected override void OnMouseDown(MouseEventArgs e)
             {
                 base.OnMouseDown(e);
-                if (e.Button != MouseButtons.Left) return;
+                if (e.Button != MouseButtons.Left || ShowLock.Refuse("redimensionner le groupe")) return;
                 _dragging = true;
                 _startMouse = Cursor.Position;
                 _startSize = _owner.Size;
@@ -166,7 +166,7 @@ namespace HLight.Controls
             protected override void OnMouseDoubleClick(MouseEventArgs e)
             {
                 base.OnMouseDoubleClick(e);
-                if (e.Button != MouseButtons.Left) return;
+                if (e.Button != MouseButtons.Left || ShowLock.Refuse("redimensionner le groupe")) return;
                 _owner.resetGroupSize();
             }
 

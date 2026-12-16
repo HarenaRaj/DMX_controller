@@ -1,7 +1,9 @@
 using HLight.Models.Show;
 using HLight.Services;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -15,6 +17,8 @@ namespace HLight.Controls
     /// Les angles suivent la calibration de la lyre (<see cref="SetCalibration"/>). La tache de lumière montre
     /// l'ouverture du zoom (0 = large, 255 = serré). À droite, le faisceau vu de côté.
     /// Glisser sur le pavé lève <see cref="AimPicked"/> (pendant le glisser) ; double-clic : faisceau vertical.
+    /// Lyre qui joue un mouvement généré (<see cref="SetMovement"/>) : le pavé montre son tracé et son centre,
+    /// glisser déplace ce centre (la tache suit la lyre) ; <see cref="AimReleased"/> au relâcher.
     /// </summary>
     public class HPanTiltPad : Control, IThemeable
     {
@@ -33,11 +37,38 @@ namespace HLight.Controls
         private LyreCalibrationData _calibration = LyreKinematics.Normalize(null);
         private bool _dragging;
 
+        // Mouvement généré joué par la lyre : nom, tracé et centre en angles du pavé (Pan, Tilt) ; null : aucun
+        private string _movementName;
+        private List<PointF> _movementOutline;
+        private PointF? _movementCenter;
+        private static readonly Color MovementColor = Color.FromArgb(255, 170, 40);
+
+        // Plusieurs lyres sélectionnées : le nom de celle qui est réglée, les autres montrées à côté
+        private string _lyreName;
+        private List<OtherLyre> _others = new List<OtherLyre>();
+
+        /// <summary>Autre lyre sélectionnée, montrée sur le pavé (angles du pavé en degrés, depuis sa calibration).</summary>
+        public sealed class OtherLyre
+        {
+            public string Name;
+            public double Pan, Tilt;
+            public Color Beam;
+            /// <summary>Mouvement généré qu'elle joue : tracé et centre (angles du pavé), sinon null.</summary>
+            public List<PointF> Outline;
+            public PointF? Center;
+        }
+
         /// <summary>
         /// Direction choisie : Pan en degrés depuis « devant », vers la droite (0 à 360°), et Tilt en degrés
         /// depuis la verticale. Chaque lyre la convertit en DMX avec sa calibration (<see cref="LyreKinematics.PadDmx"/>).
         /// </summary>
         public event Action<double, double> AimPicked;
+
+        /// <summary>Fin d'un glisser sur le pavé (bouton relâché).</summary>
+        public event EventHandler AimReleased;
+
+        /// <summary>Un mouvement généré est montré : glisser déplace son centre au lieu de la position de la lyre.</summary>
+        public bool ShowsMovement => _movementCenter != null;
 
         public HPanTiltPad()
         {
@@ -60,6 +91,45 @@ namespace HLight.Controls
             _tilt16 = newTilt;
             _zoom = newZoom;
             _beam = newBeam;
+            Invalidate();
+        }
+
+        /// <summary>
+        /// Mouvement généré joué par la lyre affichée : son nom, son tracé et son centre (Pan, Tilt du pavé en degrés).
+        /// <paramref name="name"/> null : aucun mouvement, le pavé règle la position de la lyre.
+        /// </summary>
+        public void SetMovement(string name, IList<PointF> outline, PointF center)
+        {
+            // Pendant le glisser, le centre est celui de la souris (le show le rattrape)
+            if (_dragging && _movementCenter != null && name != null)
+            {
+                _movementOutline = outline == null ? null : new List<PointF>(outline);
+                Invalidate();
+                return;
+            }
+            if (name == null)
+            {
+                if (_movementCenter == null) return;
+                _movementName = null;
+                _movementOutline = null;
+                _movementCenter = null;
+                Invalidate();
+                return;
+            }
+            _movementName = name;
+            _movementOutline = outline == null ? null : new List<PointF>(outline);
+            _movementCenter = center;
+            Invalidate();
+        }
+
+        /// <summary>
+        /// Plusieurs lyres sélectionnées : nom de la lyre réglée par le pavé (la dernière sélectionnée) et les
+        /// autres, montrées avec leur tache, leur nom et leur mouvement. Une seule lyre : <paramref name="others"/> vide.
+        /// </summary>
+        public void SetOtherLyres(string name, IList<OtherLyre> others)
+        {
+            _lyreName = name;
+            _others = others == null ? new List<OtherLyre>() : new List<OtherLyre>(others);
             Invalidate();
         }
 
@@ -134,8 +204,21 @@ namespace HLight.Controls
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            endDrag();
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture) endDrag();
+        }
+
+        private void endDrag()
+        {
+            if (!_dragging) return;
             _dragging = false;
             Capture = false;
+            AimReleased?.Invoke(this, EventArgs.Empty);
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -144,7 +227,9 @@ namespace HLight.Controls
             if (e.Button != MouseButtons.Left || !PadBounds.Contains(e.Location)) return;
             // Centre : faisceau vertical, le Pan ne change pas
             currentAngles(out var pan, out _);
+            if (_movementCenter != null) pan = _movementCenter.Value.X;
             pick(pan, 0);
+            AimReleased?.Invoke(this, EventArgs.Empty);
         }
 
         private void pickAt(Point point)
@@ -155,13 +240,25 @@ namespace HLight.Controls
             var r = Math.Min(1, Math.Sqrt(dx * dx + dy * dy) / DomeRadius);
             double pan;
             // Tout près du centre, l'angle ne veut rien dire : le Pan ne bouge pas
-            if (r < 0.03) currentAngles(out pan, out _);
+            if (r < 0.03)
+            {
+                if (_movementCenter != null) pan = _movementCenter.Value.X;
+                else currentAngles(out pan, out _);
+            }
             else pan = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
             pick(pan, r * maxTilt);
         }
 
         private void pick(double panDegrees, double tiltDegrees)
         {
+            if (_movementCenter != null)
+            {
+                // Mouvement : le centre suit la souris, la lyre (la tache) suit le mouvement recalculé
+                _movementCenter = new PointF((float)panDegrees, (float)Math.Min(tiltDegrees, maxTilt));
+                Invalidate();
+                AimPicked?.Invoke(panDegrees, tiltDegrees);
+                return;
+            }
             // Au plus près de la position actuelle : le Pan continue après un tour au lieu de revenir à 0°
             LyreKinematics.PadDmxFrom(_calibration, panDegrees, tiltDegrees, _pan16, _tilt16, out _pan16, out _tilt16);
             Invalidate();
@@ -183,7 +280,9 @@ namespace HLight.Controls
             using (var font = new Font("Segoe UI", 8.5f))
             {
                 g.DrawString("Position", bold, title, 0, 2);
-                var values = $"Pan {_pan16 >> 8} · Tilt {_tilt16 >> 8}";
+                var values = _movementCenter != null ? $"Mouvement {_movementName}" : $"Pan {_pan16 >> 8} · Tilt {_tilt16 >> 8}";
+                var room = PadSize - g.MeasureString("Position", bold).Width - 4;
+                while (values.Length > 4 && g.MeasureString(values, font).Width > room) values = values.Substring(0, values.Length - 2) + "…";
                 var size = g.MeasureString(values, font);
                 g.DrawString(values, font, muted, PadSize - size.Width, 3);
                 g.DrawString($"Zoom {_zoom}", font, muted, ConeBounds.X, 3);
@@ -270,9 +369,102 @@ namespace HLight.Controls
             }
             g.Clip = clip;
 
+            paintOthers(g, dome);
+            paintMovement(g, dome);
+
             var marker = new RectangleF(center.X - 6, center.Y - 6, 12, 12);
             using (var outer = new Pen(Color.Black, 3)) g.DrawEllipse(outer, marker);
             using (var inner = new Pen(Color.White, 1.5f)) g.DrawEllipse(inner, marker);
+            if (_others.Count > 0) paintName(g, _lyreName, center, bold: true);
+        }
+
+        /// <summary>Autres lyres sélectionnées : tracé de leur mouvement (plus discret), leur centre, leur tache et leur nom.</summary>
+        private void paintOthers(Graphics g, RectangleF dome)
+        {
+            if (_others.Count == 0) return;
+            var clip = g.Clip;
+            using (var domePath = new GraphicsPath())
+            {
+                domePath.AddEllipse(RectangleF.Inflate(dome, 1, 1));
+                g.SetClip(domePath);
+                using (var pen = new Pen(Color.FromArgb(150, MovementColor), 1.2f) { DashStyle = DashStyle.Dot })
+                {
+                    foreach (var other in _others.Where(x => x.Outline != null && x.Outline.Count >= 2))
+                    {
+                        g.DrawLines(pen, other.Outline.ConvertAll(x => pointOf(x.X, x.Y)).ToArray());
+                    }
+                }
+            }
+            g.Clip = clip;
+
+            foreach (var other in _others)
+            {
+                if (other.Center != null)
+                {
+                    var c = pointOf(other.Center.Value.X, other.Center.Value.Y);
+                    using (var pen = new Pen(Color.FromArgb(170, MovementColor), 1.5f))
+                    {
+                        g.DrawLine(pen, c.X - 5, c.Y, c.X + 5, c.Y);
+                        g.DrawLine(pen, c.X, c.Y - 5, c.X, c.Y + 5);
+                    }
+                }
+                var spot = pointOf(other.Pan, other.Tilt);
+                var marker = new RectangleF(spot.X - 5, spot.Y - 5, 10, 10);
+                if (isLit(other.Beam))
+                {
+                    using (var brush = new SolidBrush(Color.FromArgb(200, other.Beam))) g.FillEllipse(brush, marker);
+                }
+                using (var outer = new Pen(Color.Black, 2.5f)) g.DrawEllipse(outer, marker);
+                using (var inner = new Pen(Color.FromArgb(200, 200, 200), 1f)) g.DrawEllipse(inner, marker);
+                paintName(g, other.Name, spot, bold: false);
+            }
+        }
+
+        /// <summary>Nom d'une lyre sous sa tache (avec un contour sombre pour rester lisible).</summary>
+        private static void paintName(Graphics g, string name, PointF spot, bool bold)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            using (var font = new Font("Segoe UI", 7f, bold ? FontStyle.Bold : FontStyle.Regular))
+            {
+                var size = g.MeasureString(name, font);
+                var x = spot.X - size.Width / 2;
+                var y = spot.Y + 7;
+                using (var shadow = new SolidBrush(Color.FromArgb(180, 0, 0, 0)))
+                {
+                    foreach (var (dx, dy) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1) }) g.DrawString(name, font, shadow, x + dx, y + dy);
+                }
+                using (var text = new SolidBrush(Color.White)) g.DrawString(name, font, text, x, y);
+            }
+        }
+
+        /// <summary>Mouvement généré : son tracé en pointillé et son centre (croix), qu'on déplace en glissant.</summary>
+        private void paintMovement(Graphics g, RectangleF dome)
+        {
+            if (_movementCenter == null) return;
+            var clip = g.Clip;
+            using (var domePath = new GraphicsPath())
+            {
+                domePath.AddEllipse(RectangleF.Inflate(dome, 1, 1));
+                g.SetClip(domePath);
+                if (_movementOutline != null && _movementOutline.Count >= 2)
+                {
+                    var points = _movementOutline.ConvertAll(x => pointOf(x.X, x.Y)).ToArray();
+                    using (var shadow = new Pen(Color.FromArgb(120, 0, 0, 0), 3.5f)) g.DrawLines(shadow, points);
+                    using (var pen = new Pen(MovementColor, 1.6f) { DashStyle = DashStyle.Dash }) g.DrawLines(pen, points);
+                }
+            }
+            g.Clip = clip;
+
+            var c = pointOf(_movementCenter.Value.X, _movementCenter.Value.Y);
+            using (var shadow = new Pen(Color.FromArgb(160, 0, 0, 0), 4f))
+            using (var pen = new Pen(MovementColor, 2f))
+            {
+                foreach (var p in new[] { shadow, pen })
+                {
+                    g.DrawLine(p, c.X - 7, c.Y, c.X + 7, c.Y);
+                    g.DrawLine(p, c.X, c.Y - 7, c.X, c.Y + 7);
+                }
+            }
         }
 
         /// <summary>Faisceau vu de côté : le cône s'ouvre avec le zoom.</summary>

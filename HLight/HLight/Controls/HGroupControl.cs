@@ -82,6 +82,7 @@ namespace HLight.Controls
             setupAnimations();
             setupSelection();
             setupResize();
+            setupShowLock();
         }
 
         public HGroupControl(Group group,
@@ -265,6 +266,7 @@ namespace HLight.Controls
 
         private void AddLedButton_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("ajouter des LED au groupe")) return;
             if (SelectedLedControls.Count == 0)
             {
                 StatusNotifier.Show($"{Group.Name} : sélectionnez au moins une LED pour l'ajouter au groupe", isError: true);
@@ -328,6 +330,7 @@ namespace HLight.Controls
 
         private void AddSceneButton_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("enregistrer une scène")) return;
             // Groupe avec lyres : scène des couleurs ou des mouvements
             if (_partsShown)
             {
@@ -340,6 +343,7 @@ namespace HLight.Controls
 
         private void addScene()
         {
+            if (ShowLock.Refuse("enregistrer une scène")) return;
             if (LedControls.Count == 0)
             {
                 StatusNotifier.Show($"{Group.Name} : ajoutez au moins une LED au groupe", isError: true);
@@ -741,6 +745,7 @@ namespace HLight.Controls
         /// </summary>
         private void AddAnimationButton_Click(object sender, EventArgs e)
         {
+            if (!IsCapturingAnimation && ShowLock.Refuse("créer une animation")) return;
             if (IsCapturingAnimation) ValidateAnimationCapture();
             // Liste Lyres : mouvement généré ou animation pas à pas
             else if (!showAddAnimationMenu()) startAnimationCapture(null);
@@ -784,6 +789,7 @@ namespace HLight.Controls
 
         private void DeleteLedMenuItem_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("retirer une LED du groupe")) return;
             if (!UserPrompts.ConfirmDelete(FindForm(),
                 $"Retirer « {_currentLedLabel.LedControl.Led.Name} » du groupe « {Group.Name} » ?\n" +
                 "La LED reste dans l'univers.")) return;
@@ -797,6 +803,7 @@ namespace HLight.Controls
 
         private void DeleteGroupButton_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("supprimer le groupe")) return;
             var sceneCount = Group.ScenePages?.Sum(x => x.Scenes?.Count ?? 0) ?? 0;
             var animationCount = Animations?.Count ?? 0;
             if (!UserPrompts.ConfirmDelete(FindForm(),

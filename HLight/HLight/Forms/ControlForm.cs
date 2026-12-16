@@ -151,6 +151,7 @@ namespace HLight
             setupMainLights();
             setupGroupMenu();
             setupTempo();
+            setupShowLock();
             applyMainHints();
 
             _dmxConnection = new DmxConnection(this, DmxConnection.SavedBaudRate);
@@ -323,6 +324,7 @@ namespace HLight
 
         private void ledBox_Click(object sender, MouseEventArgs e)
         {
+            if (ShowLock.Refuse("ajouter un projecteur")) return;
             var ledControl = (HStoreLedControl) sender;
             var existLedControls = this.UniversePanel.Controls.OfType<HLedControl>().Where(x => x.Led.StoreLed.Type == ledControl.Led.Type);
             var newLed = new Led()
@@ -423,7 +425,8 @@ namespace HLight
                 {
                     currentLed.SetSelected(true);
                 }
-                LedContextMenu.Show((Control)sender, e.X, e.Y);
+                // Verrouillé : le menu (groupes, lumière principale, supprimer) ne sert qu'à modifier le show
+                if (!ShowLock.Refuse("modifier les LED")) LedContextMenu.Show((Control)sender, e.X, e.Y);
                 if (_selectedLedControls.Count < 2)
                 {
                     this.unselectOtherLeds(currentLed);
@@ -477,6 +480,12 @@ namespace HLight
             {
                 if (Math.Abs(dx) < SystemInformation.DragSize.Width
                     && Math.Abs(dy) < SystemInformation.DragSize.Height) return;
+                if (ShowLock.Refuse("déplacer les LED"))
+                {
+                    _dragLeader = null;
+                    _dragOrigins = null;
+                    return;
+                }
                 _isDraggingLeds = true;
             }
 
@@ -593,6 +602,7 @@ namespace HLight
 
         private void AddGroupButton_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("ajouter un groupe")) return;
             var group = new Group()
             {
                 Key = Guid.NewGuid(),
@@ -644,6 +654,7 @@ namespace HLight
         /// </summary>
         private void ChannelControl_ModeChangeRequested(HLedControl ledControl, LedType mode)
         {
+            if (ShowLock.Refuse("changer le mode DMX")) return;
             var fixture = ShowStore.Current.Document.Fixtures.FirstOrDefault(x => x.Type == mode.ToString());
             if (fixture == null || ledControl.IsDisposed) return;
 
@@ -677,6 +688,7 @@ namespace HLight
 
         private void DeleteLedMenuItem_Click(object sender, EventArgs e)
         {
+            if (ShowLock.Refuse("supprimer des LED")) return;
             _selectedLedControls = _ledControls.Where(x => x.IsSelected).ToList();
             if (_selectedLedControls.Count == 0) return;
 
@@ -918,6 +930,11 @@ namespace HLight
             // Suppr : scènes et animations sélectionnées (Ctrl + clic), confirmées partie par partie
             if (e.KeyCode == KeyboardShortcuts.DeleteMarked)
             {
+                if (_groupControls.SelectMany(x => x.Parts).Any(x => x.HasMarks) && ShowLock.Refuse("supprimer des scènes ou des animations"))
+                {
+                    e.Handled = true;
+                    return;
+                }
                 foreach (var markedPart in _groupControls.SelectMany(x => x.Parts).Where(x => x.HasMarks).ToList())
                 {
                     markedPart.DeleteMarked();

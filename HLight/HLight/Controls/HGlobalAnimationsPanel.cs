@@ -199,6 +199,10 @@ namespace HLight.Controls
             CueList.Changed += CueList_Changed;
             LiveTransition.Started += LiveTransition_Started;
 
+            // Show verrouillé : rappeler une ambiance et le conducteur restent, le reste des menus est grisé
+            ShowLock.GuardMenu(_menu, "modifier les ambiances", item => item == _recallItem);
+            ShowLock.GuardMenu(_cueMenu, "modifier le conducteur", item => !item.Text.StartsWith("Modifier"));
+
             Hints.Set(_saveButton, "Nouvelle animation globale avec l'état actuel de tous les groupes :\n" +
                 "animation de chaque partie (Couleurs, Lyres) avec sa vitesse, son fondu et le suivi du tempo,\n" +
                 "mode des lyres, couleurs fixes des groupes sans animation, tempos Couleurs et Lyres");
@@ -283,6 +287,7 @@ namespace HLight.Controls
 
         private void setFade(GlobalAnimationData data, int? fadeMs)
         {
+            if (ShowLock.Refuse("changer le fondu de l'ambiance")) return;
             if (data == null) return;
             GlobalAnimations.SetFade(data.Key, fadeMs);
             StatusNotifier.Show($"Ambiance « {data.Name} » : fondu {LiveTransition.FadeText(LiveTransition.FadeOf(fadeMs))} quand on la rappelle");
@@ -292,12 +297,14 @@ namespace HLight.Controls
 
         private void appendCue(GlobalAnimationData data)
         {
+            if (ShowLock.Refuse("modifier le conducteur")) return;
             var cue = CueList.Append(data);
             if (cue != null) StatusNotifier.Show($"Conducteur : ligne {CueList.All.Count} « {data.Name} » ajoutée");
         }
 
         private void editCues()
         {
+            if (ShowLock.Refuse("modifier le conducteur")) return;
             var owner = FindForm();
             using (var form = new CueListForm(CueList.All, CueList.CurrentKey))
             {
@@ -380,6 +387,7 @@ namespace HLight.Controls
 
         private void saveNew()
         {
+            if (ShowLock.Refuse("enregistrer une ambiance")) return;
             var groups = _groups().ToList();
             if (groups.Count == 0)
             {
@@ -392,6 +400,7 @@ namespace HLight.Controls
 
         private void updateFromCurrent(GlobalAnimationData data)
         {
+            if (ShowLock.Refuse("remplacer l'ambiance")) return;
             if (data == null) return;
             GlobalAnimations.Update(data.Key, _groups());
             StatusNotifier.Show($"Animation globale « {data.Name} » : remplacée par l'état actuel");
@@ -399,11 +408,13 @@ namespace HLight.Controls
 
         private void move(GlobalAnimationData data, int delta)
         {
+            if (ShowLock.Refuse("déplacer l'ambiance")) return;
             if (data != null) GlobalAnimations.Move(data.Key, delta);
         }
 
         private void delete(GlobalAnimationData data)
         {
+            if (ShowLock.Refuse("supprimer l'ambiance")) return;
             if (data == null) return;
             if (!UserPrompts.ConfirmDelete(FindForm(), $"Supprimer l'animation globale « {data.Name} » ?")) return;
             GlobalAnimations.Delete(data.Key);
@@ -414,6 +425,7 @@ namespace HLight.Controls
 
         private void beginRename(GlobalAnimationButton button)
         {
+            if (ShowLock.Refuse("renommer l'ambiance")) return;
             if (button == null || button.IsDisposed) return;
             cancelRename();
             var palette = ThemeManager.Palette;

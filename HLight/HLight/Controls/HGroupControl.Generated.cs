@@ -105,6 +105,7 @@ namespace HLight.Controls
         /// </summary>
         private void openMovementEditor(Animation existing)
         {
+            if (ShowLock.Refuse(existing == null ? "créer un mouvement" : "modifier le mouvement")) return;
             if (_owner == null) return;
             if (LedControls.Count == 0)
             {
@@ -319,6 +320,7 @@ namespace HLight.Controls
         /// </summary>
         private void calibrateLyres(MovementForm movementForm)
         {
+            if (ShowLock.Refuse("calibrer les lyres")) return;
             var owner = _owner ?? this;
             var document = ShowStore.Current.Document;
             var ownerData = document.Groups.FirstOrDefault(x => x.Key == owner.Group.Key);

@@ -103,6 +103,7 @@ namespace HLight
         private void applyDmxAddresses(IDictionary<Guid, int> addresses, string description)
         {
             if (addresses == null || addresses.Count == 0) return;
+            if (ShowLock.Refuse("changer les adresses DMX")) return;
             using (ShowStore.Current.BeginChange(description))
             {
                 foreach (var ledControl in _ledControls.Where(x => !x.IsDisposed && addresses.ContainsKey(x.Led.Key)).ToList())

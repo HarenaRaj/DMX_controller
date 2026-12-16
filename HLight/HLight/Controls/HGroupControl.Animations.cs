@@ -433,6 +433,7 @@ namespace HLight.Controls
         /// </summary>
         private void saveLiveAsDefault(Animation animation)
         {
+            if (ShowLock.Refuse("changer la vitesse par défaut")) return;
             if (animation == null) return;
             int speed, fader;
             if (animation == _currentAnimation && isAnimationActive)
@@ -515,6 +516,7 @@ namespace HLight.Controls
 
         private void startAnimationCapture(Animation target)
         {
+            if (ShowLock.Refuse(target == null ? "créer une animation" : "modifier l'animation")) return;
             // Mouvement généré : pas de pas à choisir, on règle sa forme
             if (target?.Movement != null)
             {
@@ -897,6 +899,7 @@ namespace HLight.Controls
 
         private void moveStep(int from, int to)
         {
+            if (ShowLock.Refuse("réordonner les pas")) return;
             var animation = _editedAnimation;
             if (animation == null || from == to) return;
             if (from < 0 || from >= animation.Scenes.Count || to < 0 || to >= animation.Scenes.Count) return;
@@ -909,6 +912,7 @@ namespace HLight.Controls
 
         private void removeStep(int index)
         {
+            if (ShowLock.Refuse("retirer un pas")) return;
             var animation = _editedAnimation;
             if (animation == null || index < 0 || index >= animation.Scenes.Count) return;
             animation.Scenes.RemoveAt(index);
