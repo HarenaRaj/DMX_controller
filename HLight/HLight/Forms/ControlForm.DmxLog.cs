@@ -30,6 +30,9 @@ namespace HLight
             var patch = new ToolStripMenuItem("Patch DMX…") { ShortcutKeys = KeyboardShortcuts.DmxPatch };
             patch.Click += (s, e) => toggleDmxPatch();
             outilsToolStripMenuItem.DropDownItems.Add(patch);
+            var stageView = new ToolStripMenuItem("Visualiseur de la scène…") { ShortcutKeys = KeyboardShortcuts.StageView };
+            stageView.Click += (s, e) => toggleStageView();
+            outilsToolStripMenuItem.DropDownItems.Add(stageView);
             outilsToolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
             var settings = new ToolStripMenuItem("Paramètres…") { ShortcutKeys = KeyboardShortcuts.Settings, ShortcutKeyDisplayString = "Ctrl+," };
             settings.Click += (s, e) => showSettings();

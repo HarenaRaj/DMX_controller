@@ -24,6 +24,7 @@ namespace HLight.Services
         public const Keys Help = Keys.F1;
         public const Keys DmxMonitor = Keys.Control | Keys.D;
         public const Keys DmxPatch = Keys.Control | Keys.P;
+        public const Keys StageView = Keys.Control | Keys.E;
         public const Keys Settings = Keys.Control | Keys.Oemcomma;
         public const Keys Blackout = Keys.B;
         public const Keys PanicBlackout = Keys.Escape;
@@ -119,6 +120,7 @@ namespace HLight.Services
                 new Entry("Ctrl+Y", "Rétablir (ou Ctrl+Maj+Z)"),
                 new Entry("Ctrl+D", "Moniteur DMX : les 512 canaux et leur valeur en temps réel"),
                 new Entry("Ctrl+P", "Patch DMX : conflits d'adresses, adressage automatique"),
+                new Entry("Ctrl+E", "Visualiseur de la scène : projecteurs et faisceaux en 3D, pour préparer sans le matériel"),
                 new Entry("Ctrl+,", "Paramètres : interface DMX (port, vitesse), sauvegarde automatique"),
                 new Entry("Ctrl+L", "Show verrouillé : plus aucune modification, seulement les commandes live (encore : déverrouiller, avec confirmation)")),
             new Section("Sortie",

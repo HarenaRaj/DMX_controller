@@ -174,6 +174,34 @@ namespace HLight.Models.Show
         [DataMember(Name = "channels", Order = 8)] public List<ChannelValueData> Channels { get; set; } = new List<ChannelValueData>();
         /// <summary>Lyre : orientation réelle de Pan / Tilt (mouvements générés). Absent : valeurs par défaut.</summary>
         [DataMember(Name = "calibration", Order = 9, IsRequired = false, EmitDefaultValue = false)] public LyreCalibrationData Calibration { get; set; }
+        /// <summary>
+        /// Projecteur fixe (PAR...) : place et orientation sur scène, pour le visualiseur. Absent : d'après la disposition
+        /// dans l'univers. Les lyres ont leur place dans <see cref="Calibration"/>.
+        /// </summary>
+        [DataMember(Name = "stagePlace", Order = 10, IsRequired = false, EmitDefaultValue = false)] public StagePlaceData StagePlace { get; set; }
+    }
+
+    /// <summary>
+    /// Place d'un projecteur fixe sur scène, en mètres (même repère que les lyres : à droite du milieu vu du public,
+    /// depuis le bord de scène vers le fond, au-dessus du sol) et direction de son faisceau en degrés.
+    /// </summary>
+    [DataContract]
+    public sealed class StagePlaceData
+    {
+        [DataMember(Name = "x", Order = 0)] public double X { get; set; }
+        [DataMember(Name = "depth", Order = 1)] public double Depth { get; set; }
+        [DataMember(Name = "height", Order = 2)] public double Height { get; set; }
+        /// <summary>Direction horizontale : 0 = vers le fond de scène, 90 = vers la droite, −90 = vers la gauche, 180 = vers le public.</summary>
+        [DataMember(Name = "direction", Order = 3)] public double Direction { get; set; }
+        /// <summary>Inclinaison : 0 = à l'horizontale, 90 = vers le haut, −90 = vers le sol.</summary>
+        [DataMember(Name = "tilt", Order = 4)] public double Tilt { get; set; }
+
+        public StagePlaceData Clone() => (StagePlaceData)MemberwiseClone();
+
+        public bool SameAs(StagePlaceData o)
+        {
+            return o != null && X == o.X && Depth == o.Depth && Height == o.Height && Direction == o.Direction && Tilt == o.Tilt;
+        }
     }
 
     /// <summary>

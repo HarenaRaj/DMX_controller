@@ -90,6 +90,16 @@
     <Compile Include="Controls\HMovementPreview.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\HStageView.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Forms\StageViewForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\ControlForm.StageView.cs">
+      <DependentUpon>ControlForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Controls\HStagePlan.cs">
       <SubType>Component</SubType>
     </Compile>

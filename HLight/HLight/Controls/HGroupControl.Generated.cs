@@ -397,6 +397,18 @@ namespace HLight.Controls
             }
         }
 
+        /// <summary>
+        /// Lyres déplacées sur scène (visualiseur) : les mouvements générés de tous les groupes sont recalculés
+        /// (« Point commun » vise depuis la place de chaque lyre).
+        /// </summary>
+        public static void RegenerateAllMovements(IEnumerable<HGroupControl> groups)
+        {
+            foreach (var group in groups.Where(x => x != null && !x.IsDisposed))
+            {
+                foreach (var part in group.Parts) part.regenerateMovements();
+            }
+        }
+
         /// <summary>Pas des mouvements générés recalculés (calibration changée), l'animation en cours continue.</summary>
         private void regenerateMovements()
         {
