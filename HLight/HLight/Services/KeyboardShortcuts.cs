@@ -50,6 +50,10 @@ namespace HLight.Services
         public const Keys MainLightUp = Keys.PageUp;
         public const Keys MainLightDown = Keys.PageDown;
 
+        // Conducteur : GO = ligne suivante (avec son fondu), Début = ligne précédente
+        public const Keys CueGo = Keys.End;
+        public const Keys CueBack = Keys.Home;
+
         // Tempo : Entrée = tap, Maj+Entrée = synchro marche / arrêt
         public const Keys TapTempo = Keys.Enter;
 
@@ -65,6 +69,8 @@ namespace HLight.Services
                 case Keys.PageUp: return "Page ↑";
                 case Keys.PageDown: return "Page ↓";
                 case Keys.Delete: return "Suppr";
+                case Keys.End: return "Fin";
+                case Keys.Home: return "Début";
                 default: return key.ToString();
             }
         }
@@ -125,9 +131,15 @@ namespace HLight.Services
                 new Entry("Maj+" + KeyName(GroupOff), "Éteindre tous les groupes"),
                 new Entry(KeyName(PauseAll), "Suspendre animations et lectures auto")),
             new Section("Animations globales (bande au-dessus des faders)",
-                new Entry("Ctrl+" + keys(GlobalAnimationKeys), "Rappeler l'animation globale 1 à 10 : tous les groupes et les deux tempos d'un coup"),
+                new Entry("Ctrl+" + keys(GlobalAnimationKeys), "Rappeler l'animation globale 1 à 10 : tous les groupes et les deux tempos d'un coup, avec son fondu"),
+                new Entry("Ctrl+Maj+" + keys(GlobalAnimationKeys), "Rappeler l'animation globale 1 à 10 sans fondu (instantané)"),
+                new Entry("Ctrl+Clic", "Sur une animation globale : la rappeler sans fondu"),
                 new Entry("Double-clic", "Sur une animation globale : la renommer"),
-                new Entry("Clic droit", "Sur une animation globale : remplacer par l'état actuel, déplacer, supprimer")),
+                new Entry("Clic droit", "Sur une animation globale : fondu, conducteur, remplacer par l'état actuel, déplacer, supprimer")),
+            new Section("Conducteur (à gauche des animations globales)",
+                new Entry(KeyName(CueGo), "GO : ligne suivante du conducteur, avec son fondu"),
+                new Entry(KeyName(CueBack), "Revenir à la ligne précédente"),
+                new Entry("Maj+" + KeyName(CueGo), "GO sans fondu (instantané)")),
             new Section("Scènes et animations du groupe sélectionné",
                 new Entry(keys(SceneKeys), "Scène 1 à 10 de la page affichée (arrête l'animation, la lecture auto et les effets du groupe)"),
                 new Entry("Maj+" + KeyName(SceneKeys[0]), "Maintenir : flash de la scène"),

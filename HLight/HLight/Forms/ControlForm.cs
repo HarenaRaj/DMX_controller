@@ -826,7 +826,8 @@ namespace HLight
                 var globalIndex = Array.IndexOf(KeyboardShortcuts.GlobalAnimationKeys, e.KeyCode);
                 if (globalIndex >= 0 && !e.Alt && !isEditingText() && _keysDown.Add(e.KeyCode))
                 {
-                    if (!_globalAnimationsPanel.Recall(globalIndex))
+                    // Ctrl+Maj+chiffre : sans fondu
+                    if (!_globalAnimationsPanel.Recall(globalIndex, instant: e.Shift))
                     {
                         StatusNotifier.Show($"Pas d'animation globale n° {globalIndex + 1}");
                     }
@@ -856,6 +857,19 @@ namespace HLight
             if (e.KeyCode == PanicBlackoutKey)
             {
                 LiveOutput.Blackout = true;
+                e.Handled = true;
+                return;
+            }
+            // Conducteur : Fin = GO (Maj : sans fondu), Début = ligne précédente
+            if (e.KeyCode == KeyboardShortcuts.CueGo)
+            {
+                CueList.Go(instant: e.Shift);
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == KeyboardShortcuts.CueBack)
+            {
+                CueList.Back(instant: e.Shift);
                 e.Handled = true;
                 return;
             }

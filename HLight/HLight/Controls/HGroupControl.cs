@@ -576,7 +576,7 @@ namespace HLight.Controls
         {
             // Icônes noires illisibles sur fond sombre : version recolorée selon le thème
             updatePlayPauseIcon();
-            this.AddAnimationButton.BackgroundImage = ThemeManager.Icon(AppImages.Add);
+            updateAddAnimationButton();
             updateSelectionVisual();
             if (_sceneSeparator != null) _sceneSeparator.BackColor = ThemeManager.Palette.Border;
             if (_animationSeparator != null) _animationSeparator.BackColor = ThemeManager.Palette.Border;
@@ -742,7 +742,8 @@ namespace HLight.Controls
         private void AddAnimationButton_Click(object sender, EventArgs e)
         {
             if (IsCapturingAnimation) ValidateAnimationCapture();
-            else startAnimationCapture(null);
+            // Liste Lyres : mouvement généré ou animation pas à pas
+            else if (!showAddAnimationMenu()) startAnimationCapture(null);
         }
 
         private void insertAnimationInGroupPanel(Animation animation)

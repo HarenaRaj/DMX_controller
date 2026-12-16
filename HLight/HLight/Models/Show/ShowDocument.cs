@@ -36,6 +36,11 @@ namespace HLight.Models.Show
         /// fondu, mode des lyres, couleurs fixes) et les deux tempos.
         /// </summary>
         [DataMember(Name = "globalAnimations", Order = 8, IsRequired = false)] public List<GlobalAnimationData> GlobalAnimations { get; set; } = new List<GlobalAnimationData>();
+        /// <summary>
+        /// Conducteur : les ambiances dans l'ordre du show ; GO passe à la suivante avec son fondu.
+        /// Absent des fichiers écrits avant cette fonction : liste vide.
+        /// </summary>
+        [DataMember(Name = "cues", Order = 9, IsRequired = false)] public List<CueData> Cues { get; set; } = new List<CueData>();
 
         public int NewId()
         {
@@ -54,6 +59,8 @@ namespace HLight.Models.Show
             Groups = Groups ?? new List<GroupData>();
             MainLights = MainLights ?? new MainLightsData();
             GlobalAnimations = GlobalAnimations ?? new List<GlobalAnimationData>();
+            Cues = Cues ?? new List<CueData>();
+            foreach (var cue in Cues.Where(x => x.Key == Guid.Empty)) cue.Key = Guid.NewGuid();
             foreach (var global in GlobalAnimations)
             {
                 global.Groups = global.Groups ?? new List<GlobalGroupData>();
@@ -165,6 +172,45 @@ namespace HLight.Models.Show
         [DataMember(Name = "x", Order = 6)] public int PositionX { get; set; }
         [DataMember(Name = "y", Order = 7)] public int PositionY { get; set; }
         [DataMember(Name = "channels", Order = 8)] public List<ChannelValueData> Channels { get; set; } = new List<ChannelValueData>();
+        /// <summary>Lyre : orientation réelle de Pan / Tilt (mouvements générés). Absent : valeurs par défaut.</summary>
+        [DataMember(Name = "calibration", Order = 9, IsRequired = false, EmitDefaultValue = false)] public LyreCalibrationData Calibration { get; set; }
+    }
+
+    /// <summary>
+    /// Calibration d'une lyre : courses de Pan et de Tilt en degrés, valeur DMX (0 à 255, décimales permises)
+    /// où la tête regarde « devant » et où le faisceau est dans l'axe de la base (« vertical »), sens des canaux,
+    /// lyre posée ou suspendue.
+    /// </summary>
+    [DataContract]
+    public sealed class LyreCalibrationData
+    {
+        [DataMember(Name = "panRange", Order = 0)] public double PanRange { get; set; } = 540;
+        [DataMember(Name = "tiltRange", Order = 1)] public double TiltRange { get; set; } = 180;
+        [DataMember(Name = "panFront", Order = 2)] public double PanFront { get; set; } = 0;
+        [DataMember(Name = "tiltVertical", Order = 3)] public double TiltVertical { get; set; } = 127.5;
+        /// <summary>Pan qui augmente vers la droite (par défaut : vers la gauche, vu de la console).</summary>
+        [DataMember(Name = "panReverse", Order = 4, IsRequired = false, EmitDefaultValue = false)] public bool PanReverse { get; set; }
+        /// <summary>Tilt qui augmente quand la tête bascule vers son avant (par défaut : il diminue ; Pan 0 + Tilt 0 = devant, à fond).</summary>
+        [DataMember(Name = "tiltReverse", Order = 5, IsRequired = false, EmitDefaultValue = false)] public bool TiltReverse { get; set; }
+        /// <summary>Lyre accrochée tête en bas.</summary>
+        [DataMember(Name = "hanging", Order = 6, IsRequired = false, EmitDefaultValue = false)] public bool Hanging { get; set; }
+        /// <summary>
+        /// Position réelle de la tête sur scène, en mètres (pour « Point commun ») : à droite du centre (vu de la console),
+        /// depuis le bord de scène vers le fond (négatif : devant la scène), au-dessus du sol. <see cref="Placed"/> : saisie.
+        /// </summary>
+        [DataMember(Name = "placed", Order = 7, IsRequired = false, EmitDefaultValue = false)] public bool Placed { get; set; }
+        [DataMember(Name = "stageX", Order = 8, IsRequired = false, EmitDefaultValue = false)] public double StageX { get; set; }
+        [DataMember(Name = "stageDepth", Order = 9, IsRequired = false, EmitDefaultValue = false)] public double StageDepth { get; set; }
+        [DataMember(Name = "stageHeight", Order = 10, IsRequired = false, EmitDefaultValue = false)] public double StageHeight { get; set; }
+
+        public LyreCalibrationData Clone() => (LyreCalibrationData)MemberwiseClone();
+
+        public bool SameAs(LyreCalibrationData o)
+        {
+            return o != null && PanRange == o.PanRange && TiltRange == o.TiltRange && PanFront == o.PanFront && TiltVertical == o.TiltVertical
+                && PanReverse == o.PanReverse && TiltReverse == o.TiltReverse && Hanging == o.Hanging
+                && Placed == o.Placed && StageX == o.StageX && StageDepth == o.StageDepth && StageHeight == o.StageHeight;
+        }
     }
 
     [DataContract]
@@ -234,6 +280,77 @@ namespace HLight.Models.Show
         [DataMember(Name = "speed", Order = 4)] public int Speed { get; set; }
         [DataMember(Name = "fader", Order = 5)] public int Fader { get; set; }
         [DataMember(Name = "scenes", Order = 6)] public List<Guid> SceneKeys { get; set; } = new List<Guid>();
+        /// <summary>
+        /// Mouvement généré des lyres (cercle, 8, balayage) : ses pas sont calculés à partir de ces réglages
+        /// (pas de scènes). Absent : animation pas à pas classique.
+        /// </summary>
+        [DataMember(Name = "movement", Order = 7, IsRequired = false, EmitDefaultValue = false)] public MovementData Movement { get; set; }
+    }
+
+    /// <summary>
+    /// Réglages d'un mouvement généré, en vrais angles : direction visée (0° = devant, + = à droite ;
+    /// hauteur 0° = horizontale, 90° = vers le haut) et amplitude de la forme autour de cette direction.
+    /// La calibration de chaque lyre les traduit en Pan / Tilt.
+    /// </summary>
+    [DataContract]
+    public sealed class MovementData
+    {
+        public const string Circle = "circle";
+        public const string Eight = "eight";
+        public const string SweepPan = "sweepPan";
+        public const string SweepTilt = "sweepTilt";
+        public const string Pendulum = "pendulum";
+        public const string Wave = "wave";
+        public const string Spiral = "spiral";
+        public const string Ballyhoo = "ballyhoo";
+        public const string Triangle = "triangle";
+        public const string Square = "square";
+        public const string Star = "star";
+        public const string Fan = "fan";
+        public const string Cross = "cross";
+
+        public const string Together = "together";
+        public const string Mirror = "mirror";
+        public const string Staggered = "spread";
+        public const string Alternate = "alternate";
+
+        public const double DefaultElevation = 30;
+        public const double DefaultTargetDepth = 2;
+        public const double DefaultTargetHeight = 1.5;
+
+        [DataMember(Name = "shape", Order = 0)] public string Shape { get; set; } = Circle;
+        /// <summary>Direction visée en degrés : 0 = devant (public), + = à droite, ±180 = derrière.</summary>
+        [DataMember(Name = "azimuth", Order = 1)] public double Azimuth { get; set; }
+        /// <summary>Hauteur visée en degrés : 0 = horizontale, + = vers le haut, − = vers le sol.</summary>
+        [DataMember(Name = "elevation", Order = 2)] public double Elevation { get; set; } = DefaultElevation;
+        /// <summary>Écart maximal autour de la direction visée, en degrés : horizontal et vertical.</summary>
+        [DataMember(Name = "width", Order = 3)] public double Width { get; set; } = 20;
+        [DataMember(Name = "height", Order = 4)] public double Height { get; set; } = 20;
+        /// <summary>Pas par tour (au tempo : un pas par temps).</summary>
+        [DataMember(Name = "points", Order = 5)] public int Points { get; set; } = 16;
+        [DataMember(Name = "reverse", Order = 6, IsRequired = false, EmitDefaultValue = false)] public bool Reverse { get; set; }
+        /// <summary>Plusieurs lyres : ensemble, en miroir, décalées sur le tour, alternées.</summary>
+        [DataMember(Name = "spread", Order = 7, IsRequired = false)] public string Spread { get; set; } = Together;
+        /// <summary>Même mouvement créé dans la liste de chaque lyre (« Une liste par lyre ») : même clé.</summary>
+        [DataMember(Name = "link", Order = 8, IsRequired = false, EmitDefaultValue = false)] public Guid Link { get; set; }
+        /// <summary>
+        /// Point commun : toutes les lyres visent le même point de la scène (au lieu d'une direction), la forme se fait autour.
+        /// Mètres : à droite du centre (vu de la console), depuis le bord de scène vers le fond, au-dessus du sol.
+        /// </summary>
+        [DataMember(Name = "focus", Order = 9, IsRequired = false, EmitDefaultValue = false)] public bool Focus { get; set; }
+        [DataMember(Name = "targetX", Order = 10, IsRequired = false)] public double TargetX { get; set; }
+        [DataMember(Name = "targetDepth", Order = 11, IsRequired = false)] public double TargetDepth { get; set; } = DefaultTargetDepth;
+        [DataMember(Name = "targetHeight", Order = 12, IsRequired = false)] public double TargetHeight { get; set; } = DefaultTargetHeight;
+
+        public MovementData Clone() => (MovementData)MemberwiseClone();
+
+        public bool SameAs(MovementData other)
+        {
+            return other != null && Shape == other.Shape && Azimuth == other.Azimuth && Elevation == other.Elevation
+                && Width == other.Width && Height == other.Height && Points == other.Points
+                && Reverse == other.Reverse && Spread == other.Spread
+                && Focus == other.Focus && TargetX == other.TargetX && TargetDepth == other.TargetDepth && TargetHeight == other.TargetHeight;
+        }
     }
 
     /// <summary>Animation globale : un bouton nommé qui rappelle tout le show d'un coup.</summary>
@@ -245,6 +362,19 @@ namespace HLight.Models.Show
         [DataMember(Name = "colorsTempo", Order = 2, IsRequired = false, EmitDefaultValue = false)] public TempoData ColorsTempo { get; set; }
         [DataMember(Name = "lyresTempo", Order = 3, IsRequired = false, EmitDefaultValue = false)] public TempoData LyresTempo { get; set; }
         [DataMember(Name = "groups", Order = 4)] public List<GlobalGroupData> Groups { get; set; } = new List<GlobalGroupData>();
+        /// <summary>Fondu depuis l'ambiance d'avant, en ms (0 : instantané ; absent : fondu par défaut, 2 s).</summary>
+        [DataMember(Name = "fadeMs", Order = 5, IsRequired = false, EmitDefaultValue = false)] public int? FadeMs { get; set; }
+    }
+
+    /// <summary>Ligne du conducteur : une ambiance, une note (« Entrée du chanteur »), un fondu propre ou celui de l'ambiance.</summary>
+    [DataContract]
+    public sealed class CueData
+    {
+        [DataMember(Name = "key", Order = 0)] public Guid Key { get; set; }
+        [DataMember(Name = "ambiance", Order = 1)] public Guid AmbianceKey { get; set; }
+        [DataMember(Name = "note", Order = 2, IsRequired = false, EmitDefaultValue = false)] public string Note { get; set; }
+        /// <summary>Fondu de cette ligne en ms (absent : celui de l'ambiance).</summary>
+        [DataMember(Name = "fadeMs", Order = 3, IsRequired = false, EmitDefaultValue = false)] public int? FadeMs { get; set; }
     }
 
     /// <summary>Tempo d'une horloge (Couleurs ou Lyres) : BPM (0 = aucun), division du pas, synchro.</summary>

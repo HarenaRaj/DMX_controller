@@ -62,6 +62,8 @@ namespace HLight.Services
             var data = Find(key);
             if (data == null) return;
             Document.GlobalAnimations.Remove(data);
+            // Ses lignes du conducteur partent avec elle (même étape Annuler)
+            Document.Cues.RemoveAll(x => x.AmbianceKey == key);
             ShowStore.Current.MarkChanged($"Animation globale « {data.Name} » supprimée");
             if (ActiveKey == key) setActive(null);
         }
@@ -80,13 +82,26 @@ namespace HLight.Services
             ShowStore.Current.MarkChanged($"Animation globale « {data.Name} » déplacée");
         }
 
+        /// <summary>Fondu de l'ambiance depuis la précédente (null : fondu par défaut, 0 : instantané).</summary>
+        public static void SetFade(Guid key, int? fadeMs)
+        {
+            var data = Find(key);
+            if (data == null || data.FadeMs == fadeMs) return;
+            data.FadeMs = fadeMs;
+            ShowStore.Current.MarkChanged($"Fondu de l'ambiance « {data.Name} » : {LiveTransition.FadeText(LiveTransition.FadeOf(fadeMs))}");
+        }
+
         /// <summary>
         /// Rappelle une animation globale : ses deux tempos, puis chaque groupe (un groupe créé depuis,
-        /// absent de l'animation globale, est éteint).
+        /// absent de l'animation globale, est éteint). La sortie fond depuis ce qu'elle envoyait :
+        /// durée <paramref name="fadeMs"/> (null : celle de l'ambiance, 0 : instantané).
         /// </summary>
-        public static void Recall(GlobalAnimationData data, IEnumerable<HGroupControl> groups)
+        public static void Recall(GlobalAnimationData data, IEnumerable<HGroupControl> groups, int? fadeMs = null)
         {
             if (data == null) return;
+            var fade = LiveTransition.FadeOf(fadeMs ?? data.FadeMs);
+            // Avant tout changement : chaque LED garde ce qu'elle envoie comme point de départ du fondu
+            LiveTransition.Begin(fade);
             // Tempo réglé juste avant : gardé dans l'ambiance d'avant
             flushTempo();
             // Tempos d'abord : les animations relancées ensuite gardent leur propre suivi du tempo
@@ -105,7 +120,7 @@ namespace HLight.Services
                 group.ApplyGlobalState(data.Groups.FirstOrDefault(x => x.GroupKey == group.Group.Key));
             }
             setActive(data.Key);
-            StatusNotifier.Show($"Animation globale « {data.Name} » · Couleurs {TempoText(data.ColorsTempo)} · Lyres {TempoText(data.LyresTempo)}");
+            StatusNotifier.Show($"Animation globale « {data.Name} » · fondu {LiveTransition.FadeText(fade)} · Couleurs {TempoText(data.ColorsTempo)} · Lyres {TempoText(data.LyresTempo)}");
         }
 
         /// <summary>Tempo enregistré, pour le bouton : « 120 BPM » ou « vitesse » (sans synchro).</summary>

@@ -42,7 +42,7 @@ namespace HLight.Controls
         private List<Scene> _captureScenes;
         private Animation _captureTarget;
 
-        private MetroLabel _stepsLabel, _animationInfoLabel, _liveInfoLabel, _captureLabel;
+        private MetroLabel _stepsLabel, _animationInfoLabel, _liveInfoLabel, _captureLabel, _movementLabel;
         private FlowLayoutPanel _stepsPanel;
         private MetroButton _animationPlayPauseButton, _addStepsButton, _resetLiveButton, _saveDefaultButton, _captureValidateButton, _captureCancelButton;
         private Panel _capturePanel;
@@ -65,7 +65,7 @@ namespace HLight.Controls
         private bool isAnimationActive => _currentAnimation != null && (_isPlayAnimation || _isAnimationPaused);
 
         private bool isLiveModified => isAnimationActive
-            && (_liveSpeed != _currentAnimation.Speed || _liveFader != _currentAnimation.Fader);
+            && (_liveSpeed != _currentAnimation.Speed || (_currentAnimation.Movement == null && _liveFader != _currentAnimation.Fader));
 
         #region Mise en place
 
@@ -89,7 +89,10 @@ namespace HLight.Controls
             _stepsPanel.DragOver += StepChip_DragOver;
             _stepsPanel.DragDrop += StepChip_DragDrop;
             _addStepsButton = createSmallButton("+ Pas", 54);
+            // Mouvement généré : « Modifier… » ouvre ses réglages (startAnimationCapture)
             _addStepsButton.Click += (s, e) => startAnimationCapture(_editedAnimation);
+            _movementLabel = new MetroLabel { FontSize = MetroLabelSize.Small, AutoSize = false, Visible = false };
+            _movementLabel.Click += (s, e) => { if (_editedAnimation?.Movement != null) editMovement(_editedAnimation); };
             _animationInfoLabel = new MetroLabel { FontSize = MetroLabelSize.Small, AutoSize = false };
             _liveInfoLabel = new MetroLabel
             {
@@ -114,7 +117,7 @@ namespace HLight.Controls
             _animationPlayPauseButton.Click += (s, e) => animationPlayPause();
             _animationHost.Controls.AddRange(new Control[]
             {
-                _animationPlayPauseButton, _stepsLabel, _stepsPanel, _addStepsButton, _animationInfoLabel, _liveInfoLabel, _resetLiveButton, _saveDefaultButton
+                _animationPlayPauseButton, _stepsLabel, _stepsPanel, _movementLabel, _addStepsButton, _animationInfoLabel, _liveInfoLabel, _resetLiveButton, _saveDefaultButton
             });
             _animationHost.Layout += (s, e) => layoutAnimationTab();
 
@@ -142,6 +145,11 @@ namespace HLight.Controls
             _saveDefaultMenuItem.Click += (s, e) => { if (_currentAnimationButton != null) saveLiveAsDefault(_currentAnimationButton.Animation); };
             _addStepsMenuItem = new ToolStripMenuItem("Ajouter des pas…");
             _addStepsMenuItem.Click += (s, e) => { if (_currentAnimationButton != null) startAnimationCapture(_currentAnimationButton.Animation); };
+            AnimationContextMenu.Opening += (s, e) =>
+            {
+                var movement = _currentAnimationButton?.Animation?.Movement != null;
+                _addStepsMenuItem.Text = movement ? "Modifier le mouvement…" : "Ajouter des pas…";
+            };
             AnimationContextMenu.Items.Insert(0, _stopAnimationMenuItem);
             AnimationContextMenu.Items.Insert(1, _saveDefaultMenuItem);
             AnimationContextMenu.Items.Insert(2, _addStepsMenuItem);
@@ -307,8 +315,11 @@ namespace HLight.Controls
         {
             if (_currentAnimation == null || _currentAnimation.Scenes == null || _currentAnimation.Scenes.Count == 0) return;
             if (_iAutoAnimation >= _currentAnimation.Scenes.Count) _iAutoAnimation = 0;
+            // Mouvement généré : le fondu suit la durée du pas (vitesse, tempo)
+            if (_currentAnimation.Movement != null) applyAnimationFade();
             ChangeSceneChannel(_currentAnimation.Scenes[_iAutoAnimation]);
             _lastAnimationStep = _iAutoAnimation;
+            _stepClock.Restart();
             _iAutoAnimation++;
             updateStepHighlight();
         }
@@ -321,7 +332,8 @@ namespace HLight.Controls
 
         private void applyAnimationFade()
         {
-            var fadeTimeMs = LiveOutput.FadeTimeFromFader(_liveFader);
+            // Mouvement généré : glissement continu d'un pas au suivant (le fader Fondu ne s'applique pas)
+            var fadeTimeMs = _currentAnimation?.Movement != null ? movementFadeMs() : LiveOutput.FadeTimeFromFader(_liveFader);
             foreach (var ledControl in LedControls)
             {
                 setGroupFadeTime(ledControl, fadeTimeMs);
@@ -503,6 +515,12 @@ namespace HLight.Controls
 
         private void startAnimationCapture(Animation target)
         {
+            // Mouvement généré : pas de pas à choisir, on règle sa forme
+            if (target?.Movement != null)
+            {
+                editMovement(target);
+                return;
+            }
             if (IsCapturingAnimation && _captureTarget == target)
             {
                 ValidateAnimationCapture();
@@ -632,9 +650,7 @@ namespace HLight.Controls
             {
                 _captureLabel.Text = $"● REC\n{_captureScenes.Count} pas";
             }
-            Hints.Set(AddAnimationButton, capturing
-                ? "Valider l'animation (Entrée)"
-                : "Nouvelle animation : cliquez ensuite les scènes dans l'ordre voulu\n(toutes pages, répétitions possibles) · « + » ou Entrée : valider");
+            updateAddAnimationButton();
             _sceneHost.PerformLayout();
             // Bordure du groupe en rouge pendant l'enregistrement (OnPaint)
             Invalidate();
@@ -661,9 +677,23 @@ namespace HLight.Controls
 
             var animation = _editedAnimation;
             var hasAnimation = animation != null;
+            var movement = animation?.Movement;
             _stepsLabel.Visible = hasAnimation;
-            _stepsPanel.Visible = hasAnimation;
+            _stepsPanel.Visible = hasAnimation && movement == null;
+            _movementLabel.Visible = movement != null;
             _addStepsButton.Visible = hasAnimation;
+            // Mouvement généré : sa forme au lieu des pas, « Régler » au lieu de « + Pas »
+            setLabelText(_stepsLabel, movement != null ? "Forme :" : "Pas :");
+            var stepsButtonText = movement != null ? "Régler" : "+ Pas";
+            if (_addStepsButton.Text != stepsButtonText) _addStepsButton.Text = stepsButtonText;
+            if (movement != null)
+            {
+                _movementLabel.Text = MovementGenerator.Describe(movement, withSpread: true);
+                Hints.Set(_movementLabel, "Mouvement généré · clic ou « Régler » : forme, amplitude, centre, vitesse");
+            }
+            Hints.Set(_addStepsButton, movement != null
+                ? "Régler ce mouvement : forme, amplitude, centre, vitesse"
+                : "Ajouter des pas à la fin de cette animation\n(cliquez ensuite les scènes dans l'ordre)");
             rebuildStepChips();
 
             var modified = hasAnimation && animation == _currentAnimation && isLiveModified;
@@ -679,11 +709,23 @@ namespace HLight.Controls
             if (hasAnimation)
             {
                 var state = animation != _currentAnimation ? "" : _isAnimationPaused ? " · en pause" : _isPlayAnimation ? " · en lecture" : "";
-                _animationInfoLabel.Text = $"Animation {animation.Name} · {animation.Scenes.Count} pas{state} · " +
-                    $"défaut : {describeDefault(animation.Speed, animation.Fader)}";
-                _liveInfoLabel.Text = tempoDiffers
-                    ? $"Au tempo : pas {Tempo.StepMs / 1000.0:0.00} s · fondu {LiveOutput.FormatFadeTime(LiveOutput.FadeTimeFromFader(_liveFader))}"
-                    : modified ? $"En direct : {describeTiming(_liveSpeed, _liveFader)}" : "";
+                _animationInfoLabel.Text = movement != null
+                    ? $"Mouvement {animation.Name}{state} · défaut : 1 tour = {describeCycle(animation)}"
+                    : $"Animation {animation.Name} · {animation.Scenes.Count} pas{state} · " +
+                      $"défaut : {describeDefault(animation.Speed, animation.Fader)}";
+                if (movement != null)
+                {
+                    var points = MovementGenerator.Normalize(movement).Points;
+                    _liveInfoLabel.Text = tempoDiffers
+                        ? $"Au tempo : 1 tour = {points} temps ({points * Tempo.StepMs / 1000.0:0.0} s)"
+                        : modified ? $"En direct : 1 tour = {points * speedToInterval(_liveSpeed) / 1000.0:0.0} s" : "";
+                }
+                else
+                {
+                    _liveInfoLabel.Text = tempoDiffers
+                        ? $"Au tempo : pas {Tempo.StepMs / 1000.0:0.00} s · fondu {LiveOutput.FormatFadeTime(LiveOutput.FadeTimeFromFader(_liveFader))}"
+                        : modified ? $"En direct : {describeTiming(_liveSpeed, _liveFader)}" : "";
+                }
             }
             else
             {
@@ -751,7 +793,8 @@ namespace HLight.Controls
                     _stepsPanel.Controls.Remove(chip);
                     chip.Dispose();
                 }
-                if (animation != null)
+                // Mouvement généré : pas de pastilles (ses pas sont calculés)
+                if (animation != null && animation.Movement == null)
                 {
                     for (int i = 0; i < animation.Scenes.Count; i++)
                     {
@@ -923,7 +966,7 @@ namespace HLight.Controls
             // Pas : autant de lignes que nécessaire, puis animations ; le reste défile
             var stepsWidth = width - _addStepsButton.Width - gap;
             var stepRow = HStepChip.ChipHeight + 3;
-            var stepRows = flowRows(_stepsPanel.Controls.Cast<Control>(), stepsWidth);
+            var stepRows = _editedAnimation.Movement != null ? 1 : flowRows(_stepsPanel.Controls.Cast<Control>(), stepsWidth);
             var free = bottom - top - gap - fixedHeight;
             var shownAnimationRows = Math.Max(1, Math.Min(animationRows, (free - stepRow) / buttonRow));
             var shownStepRows = Math.Max(1, Math.Min(stepRows, (free - shownAnimationRows * buttonRow) / stepRow));
@@ -939,6 +982,7 @@ namespace HLight.Controls
             var y = top + animationsHeight + gap;
             setLocation(_stepsLabel, labelLeft, y + (HStepChip.ChipHeight - _stepsLabel.Height) / 2);
             setBounds(_stepsPanel, left, y, stepsWidth, stepsHeight);
+            setBounds(_movementLabel, left, y + (HStepChip.ChipHeight - lineHeight) / 2, stepsWidth, lineHeight);
             setBounds(_addStepsButton, left + width - _addStepsButton.Width, y, _addStepsButton.Width, HStepChip.ChipHeight);
             y += stepsHeight + gap;
 

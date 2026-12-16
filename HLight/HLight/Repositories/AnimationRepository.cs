@@ -43,6 +43,14 @@ namespace HLight.Repositories
                     GroupId = group.Id,
                     Scenes = new List<Scene>()
                 };
+                if (data.Movement != null)
+                {
+                    // Mouvement généré : ses pas sont calculés (lyres du groupe à ce moment-là)
+                    animation.Movement = MovementGenerator.Normalize(data.Movement);
+                    animation.Scenes = MovementGenerator.BuildScenes(document, group, animation.Movement);
+                    animations.Add(animation);
+                    continue;
+                }
                 foreach (var sceneKey in data.SceneKeys)
                 {
                     foreach (var page in group.ScenePages)
@@ -75,7 +83,8 @@ namespace HLight.Repositories
                 Speed = animation.Speed,
                 Fader = animation.Fader,
                 // Liens par clé : valables même pour les scènes créées dans la session
-                SceneKeys = (animation.Scenes ?? new List<Scene>()).Select(x => x.Key).ToList()
+                SceneKeys = animation.Movement != null ? new List<Guid>() : (animation.Scenes ?? new List<Scene>()).Select(x => x.Key).ToList(),
+                Movement = animation.Movement?.Clone()
             };
             group.Animations.Add(data);
             animation.Id = data.Id;
@@ -93,10 +102,19 @@ namespace HLight.Repositories
                 data.Name = animation.Name;
                 data.Speed = animation.Speed;
                 data.Fader = animation.Fader;
-                data.SceneKeys = (animation.Scenes ?? new List<Scene>()).Select(x => x.Key).ToList();
+                data.SceneKeys = animation.Movement != null ? new List<Guid>() : (animation.Scenes ?? new List<Scene>()).Select(x => x.Key).ToList();
+                data.Movement = animation.Movement?.Clone();
                 ShowStore.Current.MarkChanged(description ?? $"Modifier l'animation {animation.Name} de « {group.Name} »");
                 return;
             }
+        }
+
+        /// <summary>Pas d'un mouvement généré pour les lyres actuelles de ce groupe (après un réglage).</summary>
+        public List<Scene> BuildMovementScenes(int groupId, MovementData movement)
+        {
+            var document = Document;
+            var group = ShowMapping.FindGroup(document, groupId);
+            return group == null ? new List<Scene>() : MovementGenerator.BuildScenes(document, group, movement);
         }
 
         public void DeleteAnimation(Guid key)

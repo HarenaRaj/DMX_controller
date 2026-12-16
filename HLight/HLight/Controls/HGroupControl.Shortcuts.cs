@@ -33,7 +33,38 @@ namespace HLight.Controls
             Hints.Set(DeleteGroupButton, "Supprimer le groupe (ses scènes et animations)");
             Hints.Set(PlayPauseButton, "Lecture auto des scènes de la page affichée\nVitesse : fader Vitesse du panneau Master\n" +
                 "Pendant une animation : pause / reprise");
-            Hints.Set(AddAnimationButton, "Nouvelle animation : cliquez ensuite les scènes dans l'ordre voulu\n(toutes pages, répétitions possibles) · « + » ou Entrée : valider");
+            updateAddAnimationButton();
+        }
+
+        /// <summary>
+        /// Bouton d'ajout écrit en clair (avant : une icône « + » seule) : « + Mouvement » dans une liste de lyres
+        /// (mouvement tout prêt ou pas à pas), « + Animation » ailleurs, « ✓ Valider » pendant l'enregistrement.
+        /// </summary>
+        private void updateAddAnimationButton()
+        {
+            AddAnimationButton.BackgroundImage = null;
+            AddAnimationButton.FontWeight = MetroFramework.MetroButtonWeight.Bold;
+            string text, hint;
+            if (IsCapturingAnimation)
+            {
+                text = "✓ Valider";
+                hint = "Valider l'animation : les scènes cliquées deviennent ses pas (Entrée)";
+            }
+            else if (_owner != null)
+            {
+                text = "+ Mouvement";
+                hint = "Ajouter un mouvement aux lyres :\n" +
+                       "• tout prêt (cercle, huit, ballyhoo, éventail, point commun…) : on choisit la forme, l'appli calcule les pas\n" +
+                       "• ou pas à pas : on enchaîne des scènes de position\n" +
+                       "Le menu propose aussi « Calibrer les lyres ».";
+            }
+            else
+            {
+                text = "+ Animation";
+                hint = "Nouvelle animation : cliquez ensuite les scènes dans l'ordre voulu\n(toutes pages, répétitions possibles) · Entrée : valider";
+            }
+            if (AddAnimationButton.Text != text) AddAnimationButton.Text = text;
+            Hints.Set(AddAnimationButton, hint);
         }
 
         /// <summary>
@@ -42,7 +73,9 @@ namespace HLight.Controls
         /// </summary>
         private void layoutSceneColumn()
         {
-            var columnWidth = Math.Max(OffButton.Height * 2, TextRenderer.MeasureText(OffButton.Text, OffButton.Font).Width + 12);
+            // Assez large pour « + Mouvement » (le plus long texte du bouton d'ajout) : la colonne ne change pas de largeur
+            var addWidth = TextRenderer.MeasureText("+ Mouvement", MetroFramework.MetroFonts.Button(AddAnimationButton.FontSize, AddAnimationButton.FontWeight)).Width + 14;
+            var columnWidth = Math.Max(Math.Max(OffButton.Height * 2, addWidth), TextRenderer.MeasureText(OffButton.Text, OffButton.Font).Width + 12);
             var columnLeft = _sceneHost.ClientSize.Width - 4 - columnWidth;
             // Groupe redimensionné : les pages de scènes prennent toute la hauteur de l'onglet
             var scenesHeight = Math.Max(OffButton.Bottom - SceneTabControl.Top, _sceneHost.ClientSize.Height - SceneTabControl.Top - 6);
@@ -53,7 +86,8 @@ namespace HLight.Controls
             }
 
             setBounds(PlayPauseButton, columnLeft + (columnWidth - PlayPauseButton.Width) / 2, PlayPauseButton.Top, PlayPauseButton.Width, PlayPauseButton.Height);
-            setBounds(AddAnimationButton, columnLeft + (columnWidth - AddAnimationButton.Width) / 2, AddAnimationButton.Top, AddAnimationButton.Width, AddAnimationButton.Height);
+            // Bouton d'ajout écrit en clair : toute la largeur de la colonne, comme OFF
+            setBounds(AddAnimationButton, columnLeft, AddAnimationButton.Top, columnWidth, AddAnimationButton.Height);
             setBounds(OffButton, columnLeft, OffButton.Top, columnWidth, OffButton.Height);
 
             // Juste à droite du libellé (« Scènes : », « Couleurs : » ou « Lyres : ») ; recalculé à

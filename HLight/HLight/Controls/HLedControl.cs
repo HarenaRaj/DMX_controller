@@ -45,6 +45,14 @@ namespace HLight
         private int[] _fadeFrom;
         private int[] _fadeTo;
         private long[] _fadeStartMs;
+        // Valeur de chaque canal avant le fondu entre ambiances (point de départ des fondus par canal)
+        private int[] _raw;
+
+        // Fondu entre ambiances (LiveTransition) : ce qui sortait au rappel, mélangé vers la nouvelle ambiance
+        private int _transitionGeneration = LiveTransition.Generation;
+        private int[] _transitionFrom;
+        private long _transitionStartMs;
+        private int _transitionMs;
 
         // Couches de flash actives (la dernière ajoutée est prioritaire)
         private readonly List<KeyValuePair<object, IDictionary<ChannelType, int>>> _flashes =
@@ -91,9 +99,10 @@ namespace HLight
             _fadeFrom = new int[count];
             _fadeTo = new int[count];
             _fadeStartMs = new long[count];
+            _raw = new int[count];
             for (int i = 0; i < count; i++)
             {
-                _fadeFrom[i] = _fadeTo[i] = OutputLed.Channels[i].Value;
+                _fadeFrom[i] = _fadeTo[i] = _raw[i] = OutputLed.Channels[i].Value;
             }
 
             _fixtureLight = FixtureLight.For(this.Led.StoreLed.Type);
@@ -195,6 +204,7 @@ namespace HLight
         /// </summary>
         public void UpdateOutput(long nowMs)
         {
+            var blend = updateTransition(nowMs);
             for (int i = 0; i < OutputLed.Channels.Count; i++)
             {
                 var output = OutputLed.Channels[i];
@@ -203,24 +213,34 @@ namespace HLight
                 if (target != _fadeTo[i])
                 {
                     // Nouvelle cible : le fondu repart de la valeur actuelle (même au milieu d'un fondu)
-                    _fadeFrom[i] = output.Value;
+                    _fadeFrom[i] = _raw[i];
                     _fadeTo[i] = target;
                     _fadeStartMs[i] = nowMs;
                     LastChangeMs = nowMs;
                 }
 
+                int value;
                 var fadeTimeMs = ChannelFilter.IsMovement(output.Type) ? MoveFadeTimeMs : FadeTimeMs;
                 if (fadeTimeMs <= 0 || !isFadeable(output.Type))
                 {
-                    output.Value = target;
+                    value = target;
                 }
                 else
                 {
                     var progress = (nowMs - _fadeStartMs[i]) / (double)fadeTimeMs;
-                    output.Value = progress >= 1
+                    value = progress >= 1
                         ? target
                         : _fadeFrom[i] + (int)Math.Round((target - _fadeFrom[i]) * progress);
                 }
+                _raw[i] = value;
+
+                // Fondu entre ambiances : de ce qui sortait au rappel vers la nouvelle ambiance (qui tourne déjà)
+                if (_transitionFrom != null && i < _transitionFrom.Length && isFadeable(output.Type))
+                {
+                    var from = _transitionFrom[i];
+                    value = from + (int)Math.Round((value - from) * blend);
+                }
+                output.Value = value;
             }
 
             updatePreview();
@@ -482,6 +502,35 @@ namespace HLight
 
             var channel = findChannel(OutputLed.Channels, type);
             return channel == null ? 0 : ClampDmx(getEffectiveValue(channel));
+        }
+
+        /// <summary>
+        /// Fondu entre ambiances : un nouveau fondu garde ce que la LED envoie à cet instant comme départ.
+        /// Renvoie la part de la nouvelle ambiance (0 à 1, courbe douce).
+        /// </summary>
+        private double updateTransition(long nowMs)
+        {
+            var generation = LiveTransition.Generation;
+            if (generation != _transitionGeneration)
+            {
+                _transitionGeneration = generation;
+                _transitionMs = LiveTransition.DurationMs;
+                _transitionStartMs = nowMs;
+                _transitionFrom = null;
+                if (_transitionMs > 0)
+                {
+                    _transitionFrom = new int[OutputLed.Channels.Count];
+                    for (int i = 0; i < _transitionFrom.Length; i++) _transitionFrom[i] = OutputLed.Channels[i].Value;
+                }
+            }
+            if (_transitionFrom == null) return 1;
+            var progress = (nowMs - _transitionStartMs) / (double)_transitionMs;
+            if (progress >= 1)
+            {
+                _transitionFrom = null;
+                return 1;
+            }
+            return LiveTransition.Ease(progress);
         }
 
         private static bool isFadeable(ChannelType type)

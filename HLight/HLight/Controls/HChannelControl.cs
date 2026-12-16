@@ -79,7 +79,7 @@ namespace HLight.Forms
             LedInfoPanel.Width = 720;
 
             _panTiltPad = new HPanTiltPad { Visible = false };
-            _panTiltPad.PositionPicked += PanTiltPad_PositionPicked;
+            _panTiltPad.AimPicked += PanTiltPad_AimPicked;
             Controls.Add(_panTiltPad);
 
             _emptyLabel = new Label
@@ -259,18 +259,28 @@ namespace HLight.Forms
             public override string ToString() => LedModes.Name(Mode);
         }
 
-        /// <summary>Position choisie sur le pavé : Pan / Tilt et leurs canaux fins, sur toutes les LED sélectionnées.</summary>
-        private void PanTiltPad_PositionPicked(int pan16, int tilt16)
+        /// <summary>
+        /// Direction choisie sur le pavé (Pan / Tilt en degrés) : chaque LED sélectionnée la convertit avec
+        /// sa calibration en Pan / Tilt et leurs canaux fins. Les faders montrent la dernière sélectionnée.
+        /// </summary>
+        private void PanTiltPad_AimPicked(double panDegrees, double tiltDegrees)
         {
-            var values = new[]
-            {
-                (ChannelType.Pan, pan16 >> 8), (ChannelType.PanFine, pan16 & 0xFF),
-                (ChannelType.Tilt, tilt16 >> 8), (ChannelType.TiltFine, tilt16 & 0xFF),
-            };
+            (ChannelType, int)[] values = null;
             foreach (var ledControl in SelectedLedControls)
             {
+                int current(ChannelType type) => Math.Max(0, Math.Min(255, ledControl.Led.Channels.FirstOrDefault(x => x.Type == type)?.Value ?? 0));
+                // Au plus près de la position actuelle de cette lyre : pas de tour à l'envers en repassant « devant »
+                LyreKinematics.PadDmxFrom(calibrationOf(ledControl), panDegrees, tiltDegrees,
+                    current(ChannelType.Pan) * 256 + current(ChannelType.PanFine), current(ChannelType.Tilt) * 256 + current(ChannelType.TiltFine),
+                    out var pan16, out var tilt16);
+                values = new[]
+                {
+                    (ChannelType.Pan, pan16 >> 8), (ChannelType.PanFine, pan16 & 0xFF),
+                    (ChannelType.Tilt, tilt16 >> 8), (ChannelType.TiltFine, tilt16 & 0xFF),
+                };
                 foreach (var (type, value) in values) setChannel(ledControl, type, value);
             }
+            if (values == null) return;
 
             _updatingBars = true;
             try
@@ -296,6 +306,7 @@ namespace HLight.Forms
             var dimmer = hasChannel(ledControl, ChannelType.Dimmer) ? value(ChannelType.Dimmer) : 255;
             var color = System.Drawing.Color.FromArgb(full.R * dimmer / 255, full.G * dimmer / 255, full.B * dimmer / 255);
 
+            _panTiltPad.SetCalibration(calibrationOf(ledControl));
             _panTiltPad.SetValues(value(ChannelType.Pan), value(ChannelType.PanFine),
                 value(ChannelType.Tilt), value(ChannelType.TiltFine), value(ChannelType.Zoom), color);
         }
@@ -352,6 +363,13 @@ namespace HLight.Forms
         {
             var channel = ledControl.Led.Channels.FirstOrDefault(x => x.Type == type);
             if (channel != null) channel.Value = value;
+        }
+
+        /// <summary>Calibration de la lyre (« devant », sens, courses), celle par défaut si elle n'a pas été calibrée.</summary>
+        private static Models.Show.LyreCalibrationData calibrationOf(HLedControl ledControl)
+        {
+            var key = ledControl.Led.Key;
+            return LyreKinematics.Of(ShowStore.Current.Document?.Leds?.FirstOrDefault(x => x.Key == key));
         }
 
         private static bool hasChannel(HLedControl ledControl, ChannelType type)

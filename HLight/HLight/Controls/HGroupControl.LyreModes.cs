@@ -75,8 +75,7 @@ namespace HLight.Controls
                 .Select((part, i) => new
                 {
                     Part = part,
-                    Animation = part == source ? animation
-                        : index >= 0 && index < part.Animations.Count ? part.Animations[index] : null,
+                    Animation = part == source ? animation : matchingAnimation(part, animation, index),
                     Offset = mode.Offset(i, parts.Count)
                 })
                 .Where(x => x.Animation != null && x.Animation.Scenes != null && x.Animation.Scenes.Count > 0)
@@ -100,6 +99,21 @@ namespace HLight.Controls
             var active = ActivePart;
             if (IsSelected && active.isAnimationActive) active.syncMasterFaders();
             if (announce) StatusNotifier.Show($"{Group.Name} : animation {animation.Name} sur {targets.Count} lyre(s) · {mode.Name().ToLowerInvariant()}");
+        }
+
+        /// <summary>
+        /// Animation d'une autre lyre qui va avec <paramref name="animation"/> : le même mouvement généré
+        /// (même lien), sinon celle du même numéro.
+        /// </summary>
+        private static Animation matchingAnimation(HGroupControl part, Animation animation, int index)
+        {
+            var link = animation.Movement?.Link ?? Guid.Empty;
+            if (link != Guid.Empty)
+            {
+                var linked = part.Animations.FirstOrDefault(x => x.Movement != null && x.Movement.Link == link);
+                if (linked != null) return linked;
+            }
+            return index >= 0 && index < part.Animations.Count ? part.Animations[index] : null;
         }
 
         /// <summary>

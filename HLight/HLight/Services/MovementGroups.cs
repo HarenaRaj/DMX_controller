@@ -215,7 +215,9 @@ namespace HLight.Services
                 Order = animation.Order,
                 Speed = animation.Speed,
                 Fader = animation.Fader,
-                SceneKeys = animation.SceneKeys.Where(sceneKeys.ContainsKey).Select(x => sceneKeys[x]).ToList()
+                SceneKeys = animation.SceneKeys.Where(sceneKeys.ContainsKey).Select(x => sceneKeys[x]).ToList(),
+                // Mouvement généré : même clé de lien, la copie joue avec l'original (rang de sa lyre)
+                Movement = animation.Movement?.Clone()
             }).ToList();
         }
 

@@ -1,4 +1,5 @@
 using HLight.Controls;
+using HLight.Enums;
 using HLight.Models;
 using HLight.Services;
 using System;
@@ -78,7 +79,9 @@ namespace HLight
             }
 
             _storeLeds = _storeLedRepository.GetStoreLeds();
-            foreach (var led in _storeLeds)
+            // Un seul bouton par projecteur : ses autres modes DMX (lyre HSI) se choisissent
+            // ensuite dans la liste « Mode » du panneau des canaux, la LED sélectionnée
+            foreach (var led in _storeLeds.Where(x => LedModes.Of(x.Type)[0] == x.Type))
             {
                 var lebBox = new HStoreLedControl(led);
                 lebBox.Name = led.Name;

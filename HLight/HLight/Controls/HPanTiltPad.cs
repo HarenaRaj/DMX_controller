@@ -1,3 +1,4 @@
+using HLight.Models.Show;
 using HLight.Services;
 using System;
 using System.Drawing;
@@ -7,32 +8,36 @@ using System.Windows.Forms;
 namespace HLight.Controls
 {
     /// <summary>
-    /// Position et zoom d'une lyre. À gauche, le pavé Pan / Tilt : Pan en horizontal, Tilt en
-    /// vertical (0 en haut à gauche, comme sur les consoles) ; le point montre où pointe la tête
-    /// et sa tache de lumière montre l'ouverture du zoom (0 = large, 255 = serré). À droite, le faisceau vu de côté.
-    /// Glisser sur le pavé règle Pan / Tilt avec leurs canaux fins (<see cref="PositionPicked"/>,
-    /// levé pendant le glisser) ; double-clic : retour au centre.
+    /// Position et zoom d'une lyre. À gauche, le pavé de position : le demi-ballon que balaie le faisceau,
+    /// vu du dessus. Centre = faisceau vertical, bord = Tilt à fond (l'horizon pour une course de 180°) ;
+    /// l'angle autour du centre est le Pan (en haut : « devant », Pan 0, puis vers la droite), la distance
+    /// au centre est l'angle du Tilt depuis la verticale. Le Pan n'utilise qu'un tour (360°) de sa course.
+    /// Les angles suivent la calibration de la lyre (<see cref="SetCalibration"/>). La tache de lumière montre
+    /// l'ouverture du zoom (0 = large, 255 = serré). À droite, le faisceau vu de côté.
+    /// Glisser sur le pavé lève <see cref="AimPicked"/> (pendant le glisser) ; double-clic : faisceau vertical.
     /// </summary>
     public class HPanTiltPad : Control, IThemeable
     {
         private const int TitleHeight = 24;
         private const int PadSize = 200;
-        // Marge du pavé : le point reste entièrement visible aux extrémités
-        private const int PadInset = 8;
         private const int ConeGap = 12;
         private const int ConeWidth = 80;
         // Ouverture dessinée du faisceau (zoom 0 → large, 255 → serré, comme sur la lyre) : illustration, pas une mesure
         private const double NarrowAngle = 6;
         private const double WideAngle = 60;
 
-        private double _pan = 0.5;   // 0..1 (valeur 16 bits : canal + canal fin)
-        private double _tilt = 0.5;
+        private int _pan16 = 128 * 256;   // valeurs 16 bits : canal × 256 + canal fin
+        private int _tilt16 = 128 * 256;
         private int _zoom;
         private Color _beam = Color.White;
+        private LyreCalibrationData _calibration = LyreKinematics.Normalize(null);
         private bool _dragging;
 
-        /// <summary>Position choisie : Pan et Tilt sur 16 bits (octet haut = canal, octet bas = canal fin).</summary>
-        public event Action<int, int> PositionPicked;
+        /// <summary>
+        /// Direction choisie : Pan en degrés depuis « devant », vers la droite (0 à 360°), et Tilt en degrés
+        /// depuis la verticale. Chaque lyre la convertit en DMX avec sa calibration (<see cref="LyreKinematics.PadDmx"/>).
+        /// </summary>
+        public event Action<double, double> AimPicked;
 
         public HPanTiltPad()
         {
@@ -46,15 +51,24 @@ namespace HLight.Controls
         /// <summary>Valeurs affichées (celles des LED sélectionnées). Ne lève pas <see cref="PositionPicked"/>.</summary>
         public void SetValues(int pan, int panFine, int tilt, int tiltFine, int zoom, Color beam)
         {
-            var newPan = (clampDmx(pan) * 256 + clampDmx(panFine)) / 65535.0;
-            var newTilt = (clampDmx(tilt) * 256 + clampDmx(tiltFine)) / 65535.0;
+            var newPan = clampDmx(pan) * 256 + clampDmx(panFine);
+            var newTilt = clampDmx(tilt) * 256 + clampDmx(tiltFine);
             var newZoom = clampDmx(zoom);
             var newBeam = Color.FromArgb(beam.R, beam.G, beam.B);
-            if (newPan == _pan && newTilt == _tilt && newZoom == _zoom && newBeam == _beam) return;
-            _pan = newPan;
-            _tilt = newTilt;
+            if (newPan == _pan16 && newTilt == _tilt16 && newZoom == _zoom && newBeam == _beam) return;
+            _pan16 = newPan;
+            _tilt16 = newTilt;
             _zoom = newZoom;
             _beam = newBeam;
+            Invalidate();
+        }
+
+        /// <summary>Calibration de la lyre affichée : « devant », sens et courses de Pan / Tilt.</summary>
+        public void SetCalibration(LyreCalibrationData calibration)
+        {
+            var c = LyreKinematics.Normalize(calibration);
+            if (c.SameAs(_calibration)) return;
+            _calibration = c;
             Invalidate();
         }
 
@@ -69,10 +83,27 @@ namespace HLight.Controls
 
         private static Rectangle ConeBounds => new Rectangle(PadSize + ConeGap, TitleHeight, ConeWidth, PadSize);
 
-        private static PointF pointOf(double pan, double tilt)
+        // Marge autour du dôme : libellés Devant / Derrière / G / D
+        private const int DomeMargin = 14;
+
+        private static PointF DomeCenter => new PointF(PadBounds.X + PadSize / 2f, PadBounds.Y + PadSize / 2f);
+
+        private static float DomeRadius => PadSize / 2f - DomeMargin;
+
+        /// <summary>Tilt (degrés depuis la verticale) au bord du dôme : la moitié de la course.</summary>
+        private double maxTilt => _calibration.TiltRange / 2;
+
+        /// <summary>Point du dôme d'une direction : angle = Pan (0 en haut, vers la droite), rayon = Tilt.</summary>
+        private PointF pointOf(double panDegrees, double tiltDegrees)
         {
-            var span = PadSize - 2 * PadInset;
-            return new PointF((float)(PadBounds.X + PadInset + pan * span), (float)(PadBounds.Y + PadInset + tilt * span));
+            var r = Math.Min(1, tiltDegrees / maxTilt) * DomeRadius;
+            var a = panDegrees * Math.PI / 180;
+            return new PointF((float)(DomeCenter.X + r * Math.Sin(a)), (float)(DomeCenter.Y - r * Math.Cos(a)));
+        }
+
+        private void currentAngles(out double panDegrees, out double tiltDegrees)
+        {
+            LyreKinematics.PadAngles(_calibration, _pan16, _tilt16, out panDegrees, out tiltDegrees);
         }
 
         /// <summary>Ouverture du faisceau en degrés.</summary>
@@ -111,25 +142,30 @@ namespace HLight.Controls
         {
             base.OnMouseDoubleClick(e);
             if (e.Button != MouseButtons.Left || !PadBounds.Contains(e.Location)) return;
-            // Centre : 128 sur le canal, 0 sur le canal fin
-            pick(128 * 256, 128 * 256);
+            // Centre : faisceau vertical, le Pan ne change pas
+            currentAngles(out var pan, out _);
+            pick(pan, 0);
         }
 
         private void pickAt(Point point)
         {
-            var span = (double)(PadSize - 2 * PadInset);
-            // Hors du pavé pendant le glisser : on reste sur le bord
-            var pan = Math.Max(0, Math.Min(1, (point.X - PadBounds.X - PadInset) / span));
-            var tilt = Math.Max(0, Math.Min(1, (point.Y - PadBounds.Y - PadInset) / span));
-            pick((int)Math.Round(pan * 65535), (int)Math.Round(tilt * 65535));
+            var dx = point.X - DomeCenter.X;
+            var dy = point.Y - DomeCenter.Y;
+            // Hors du dôme pendant le glisser : on reste sur le bord
+            var r = Math.Min(1, Math.Sqrt(dx * dx + dy * dy) / DomeRadius);
+            double pan;
+            // Tout près du centre, l'angle ne veut rien dire : le Pan ne bouge pas
+            if (r < 0.03) currentAngles(out pan, out _);
+            else pan = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+            pick(pan, r * maxTilt);
         }
 
-        private void pick(int pan16, int tilt16)
+        private void pick(double panDegrees, double tiltDegrees)
         {
-            _pan = pan16 / 65535.0;
-            _tilt = tilt16 / 65535.0;
+            // Au plus près de la position actuelle : le Pan continue après un tour au lieu de revenir à 0°
+            LyreKinematics.PadDmxFrom(_calibration, panDegrees, tiltDegrees, _pan16, _tilt16, out _pan16, out _tilt16);
             Invalidate();
-            PositionPicked?.Invoke(pan16, tilt16);
+            AimPicked?.Invoke(panDegrees, tiltDegrees);
         }
 
         // ---------------------------------------------------------------- Dessin
@@ -147,7 +183,7 @@ namespace HLight.Controls
             using (var font = new Font("Segoe UI", 8.5f))
             {
                 g.DrawString("Position", bold, title, 0, 2);
-                var values = $"Pan {(int)Math.Round(_pan * 65535) >> 8} · Tilt {(int)Math.Round(_tilt * 65535) >> 8}";
+                var values = $"Pan {_pan16 >> 8} · Tilt {_tilt16 >> 8}";
                 var size = g.MeasureString(values, font);
                 g.DrawString(values, font, muted, PadSize - size.Width, 3);
                 g.DrawString($"Zoom {_zoom}", font, muted, ConeBounds.X, 3);
@@ -160,45 +196,77 @@ namespace HLight.Controls
         private void paintPad(Graphics g, ThemePalette palette)
         {
             var pad = PadBounds;
-            using (var background = new SolidBrush(palette.Canvas)) g.FillRectangle(background, pad);
+            var c = DomeCenter;
+            var radius = DomeRadius;
+            var dome = new RectangleF(c.X - radius, c.Y - radius, radius * 2, radius * 2);
+            using (var background = new SolidBrush(palette.Canvas)) g.FillEllipse(background, dome);
 
-            // Quadrillage : quarts de course, centre marqué
             using (var grid = new Pen(palette.Border))
             using (var axis = new Pen(palette.MutedText) { DashStyle = DashStyle.Dash })
+            using (var small = new Font("Segoe UI", 7f))
+            using (var muted = new SolidBrush(palette.MutedText))
             {
-                for (int i = 1; i < 4; i++)
+                // Cercles tous les 45° de Tilt ; l'horizon (90°) en pointillé si la course va au-delà
+                for (double tilt = 45; tilt < maxTilt - 1; tilt += 45)
                 {
-                    var pen = i == 2 ? axis : grid;
-                    var p = pointOf(i / 4.0, i / 4.0);
-                    g.DrawLine(pen, p.X, pad.Top, p.X, pad.Bottom - 1);
-                    g.DrawLine(pen, pad.Left, p.Y, pad.Right - 1, p.Y);
+                    var r = (float)(tilt / maxTilt * radius);
+                    var horizon = Math.Abs(tilt - 90) < 0.1;
+                    g.DrawEllipse(horizon ? axis : grid, c.X - r, c.Y - r, r * 2, r * 2);
+                    if (horizon) g.DrawString("horizon", small, muted, c.X + r * 0.71f, c.Y + r * 0.71f);
                 }
+                // Rayons tous les 45° de Pan : devant / derrière et gauche / droite marqués
+                for (int pan = 0; pan < 360; pan += 45)
+                {
+                    g.DrawLine(pan % 90 == 0 ? axis : grid, c, pointOf(pan, maxTilt));
+                }
+                using (var border = new Pen(palette.MutedText)) g.DrawEllipse(border, dome);
+
+                void label(string text, float x, float y)
+                {
+                    var size = g.MeasureString(text, small);
+                    g.DrawString(text, small, muted, x - size.Width / 2, y - size.Height / 2);
+                }
+                label("Devant", c.X, pad.Top + DomeMargin / 2f);
+                label("Derrière", c.X, pad.Bottom - DomeMargin / 2f);
+                label("G", pad.Left + DomeMargin / 2f, c.Y);
+                label("D", pad.Right - DomeMargin / 2f, c.Y);
+
+                // Angles de la position, dans les coins du bas
+                currentAngles(out var panDegrees, out var tiltDegrees);
+                var bottom = pad.Bottom - g.MeasureString("0", small).Height;
+                g.DrawString($"Pan {panDegrees:0}°", small, muted, pad.Left, bottom);
+                var tiltText = $"Tilt {tiltDegrees:0}°";
+                g.DrawString(tiltText, small, muted, pad.Right - g.MeasureString(tiltText, small).Width, bottom);
             }
-            using (var border = new Pen(palette.Border)) g.DrawRectangle(border, pad.X, pad.Y, pad.Width - 1, pad.Height - 1);
 
             // Tache de lumière : plus large quand le zoom s'ouvre
-            var center = pointOf(_pan, _tilt);
-            var radius = (float)(6 + 34 * (beamAngle - NarrowAngle) / (WideAngle - NarrowAngle));
-            var spot = new RectangleF(center.X - radius, center.Y - radius, radius * 2, radius * 2);
+            currentAngles(out var aimPan, out var aimTilt);
+            var center = pointOf(aimPan, aimTilt);
+            var spotRadius = (float)(5 + 26 * (beamAngle - NarrowAngle) / (WideAngle - NarrowAngle));
+            var spot = new RectangleF(center.X - spotRadius, center.Y - spotRadius, spotRadius * 2, spotRadius * 2);
             var clip = g.Clip;
-            g.SetClip(pad);
-            if (isLit(_beam))
+            using (var domePath = new GraphicsPath())
             {
-                using (var path = new GraphicsPath())
+                domePath.AddEllipse(dome);
+                g.SetClip(domePath);
+                if (isLit(_beam))
                 {
-                    path.AddEllipse(spot);
-                    using (var brush = new PathGradientBrush(path))
+                    using (var path = new GraphicsPath())
                     {
-                        brush.CenterColor = Color.FromArgb(200, _beam);
-                        brush.SurroundColors = new[] { Color.FromArgb(0, _beam) };
-                        g.FillPath(brush, path);
+                        path.AddEllipse(spot);
+                        using (var brush = new PathGradientBrush(path))
+                        {
+                            brush.CenterColor = Color.FromArgb(200, _beam);
+                            brush.SurroundColors = new[] { Color.FromArgb(0, _beam) };
+                            g.FillPath(brush, path);
+                        }
                     }
                 }
-            }
-            else
-            {
-                // Éteinte : seulement le contour du faisceau
-                using (var pen = new Pen(palette.MutedText) { DashStyle = DashStyle.Dot }) g.DrawEllipse(pen, spot);
+                else
+                {
+                    // Éteinte : seulement le contour du faisceau
+                    using (var pen = new Pen(palette.MutedText) { DashStyle = DashStyle.Dot }) g.DrawEllipse(pen, spot);
+                }
             }
             g.Clip = clip;
 
