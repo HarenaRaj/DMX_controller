@@ -3,6 +3,7 @@ using HLight.Services;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace HLight.Controls
@@ -99,7 +100,10 @@ namespace HLight.Controls
                 Font = new Font("Segoe UI", 11F, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
-            _restButton.Click += (s, e) => LiveOutput.Rest = !LiveOutput.Rest;
+            _restButton.Click += (s, e) => LiveOutput.ToggleRest();
+            // Clic droit : niveau gardé pendant le fondu (mémorisé sur ce PC)
+            LiveOutput.RestFloorPercent = Properties.Settings.Default.RestFloorPercent;
+            _restButton.ContextMenuStrip = createRestFloorMenu();
 
             MainLights = new HMainLightPanel(BarWidth * 3)
             {
@@ -233,9 +237,10 @@ namespace HLight.Controls
         private void applyHints()
         {
             Hints.Set(GrandMasterBar, "Grand Master : intensité générale de toutes les LED");
-            Hints.Set(_restButton, $"Fondu au noir (touche {KeyboardShortcuts.KeyName(KeyboardShortcuts.Rest)}) : toutes les lumières s'éteignent en {LiveOutput.RestFadeMs / 1000} s\n" +
-                "et les lyres partent à Pan 0 / Tilt 0, moteurs à pleine vitesse.\n" +
-                "Encore une fois : les lumières reviennent progressivement, les lyres regagnent leur position à pleine vitesse.\n" +
+            Hints.Set(_restButton, $"Fondu au noir (touche {KeyboardShortcuts.KeyName(KeyboardShortcuts.Rest)}) : les lumières baissent en {LiveOutput.RestFadeMs / 1000} s jusqu'au niveau gardé\n" +
+                "(clic droit pour le choisir), les animations se figent et les lyres s'éteignent et partent à Pan 0 / Tilt 0.\n" +
+                "Lumière principale allumée pendant le fondu : seules les LED principales reviennent ; encore V : elles aussi repartent au noir.\n" +
+                "Encore une fois : les lumières reviennent progressivement, les animations reprennent, les lyres regagnent leur position.\n" +
                 "Le Blackout (B), lui, coupe tout instantanément.");
             Hints.Set(SpeedBar, "Vitesse de la lecture auto des scènes et de l'animation du groupe sélectionné\n(en haut = plus rapide)");
             Hints.Set(EffectSpeedBar, "Vitesse des effets (à droite = plus rapide)\nIndépendante du fader Vitesse des scènes et animations");
@@ -338,13 +343,48 @@ namespace HLight.Controls
             updateRestButton();
         }
 
+        private static readonly int[] RestFloorChoices = { 0, 5, 10, 15, 20, 25, 30, 40, 50 };
+
+        private ContextMenuStrip createRestFloorMenu()
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add(new ToolStripMenuItem("Niveau gardé pendant le fondu au noir") { Enabled = false });
+            foreach (var percent in RestFloorChoices)
+            {
+                var item = new ToolStripMenuItem(percent == 0 ? "0 % (noir complet)" : $"{percent} %") { Tag = percent };
+                item.Click += (s, e) =>
+                {
+                    LiveOutput.RestFloorPercent = percent;
+                    Properties.Settings.Default.RestFloorPercent = percent;
+                    Properties.Settings.Default.Save();
+                };
+                menu.Items.Add(item);
+            }
+            menu.Opening += (s, e) =>
+            {
+                foreach (var item in menu.Items.OfType<ToolStripMenuItem>())
+                {
+                    if (item.Tag is int percent) item.Checked = percent == LiveOutput.RestFloorPercent;
+                }
+            };
+            return menu;
+        }
+
         private void updateRestButton()
         {
             var key = KeyboardShortcuts.KeyName(KeyboardShortcuts.Rest);
             var palette = ThemeManager.Palette;
-            if (LiveOutput.Rest)
+            var floor = LiveOutput.RestFloorPercent > 0 ? $"{LiveOutput.RestFloorPercent} %" : "NOIR";
+            if (LiveOutput.MainLightsLifted)
             {
-                _restButton.Text = $"AU NOIR · LYRES AU REPOS ({key})";
+                _restButton.Text = $"{floor} · SAUF LUMIÈRE PRINCIPALE ({key})";
+                _restButton.BackColor = palette.Text;
+                _restButton.ForeColor = palette.Surface;
+                _restButton.FlatAppearance.BorderColor = ThemeManager.Accent;
+            }
+            else if (LiveOutput.Rest)
+            {
+                _restButton.Text = $"AU NOIR {(LiveOutput.RestFloorPercent > 0 ? floor + " " : "")}· ANIMATIONS FIGÉES ({key})";
                 _restButton.BackColor = palette.Text;
                 _restButton.ForeColor = palette.Surface;
                 _restButton.FlatAppearance.BorderColor = palette.Text;

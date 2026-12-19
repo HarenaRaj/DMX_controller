@@ -80,6 +80,8 @@ namespace HLight.Controls
         {
             if (IsDisposed || sender != Tempo) return;
             if (Tempo.StepMs > 0) _lastTempoStepMs = Tempo.StepMs;
+            // Fondu au noir : animations et lecture auto figées
+            if (LiveOutput.AnimationsFrozen) return;
             // Lyres décalées (cascade, alternée) : le pas tombe une fraction de pas après le temps
             if (TimerAnimation.Enabled && animationFollowsTempo) tempoAnimationStep();
             if (TimerSpeed.Enabled) TimerSpeed_Tick(null, EventArgs.Empty);

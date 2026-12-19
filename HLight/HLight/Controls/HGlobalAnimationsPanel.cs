@@ -31,9 +31,23 @@ namespace HLight.Controls
         private readonly ToolStripMenuItem _leftItem;
         private readonly ToolStripMenuItem _rightItem;
         private readonly ToolStripMenuItem _deleteItem;
-        private readonly ToolStripMenuItem _fadeItem;
+        private readonly ToolStripMenuItem _fadeItem, _transitionItem;
         private readonly ToolStripMenuItem _appendCueItem;
+        private readonly ToolStripMenuItem _categoryItem, _paceItem, _versionsItem;
         private GlobalAnimationButton _menuButton;
+
+        // Filtres : allure (lent / moyen / rapide / toutes) et catégorie (null : toutes)
+        private const string AllPaces = "all";
+        private const string SlowPace = "slow";
+        private const string NoCategory = "\u0001sans";
+        private readonly Panel _listArea;
+        // Bandeau des filtres : [ALLURE + ses boutons] [CATÉGORIE] [boutons des catégories, qui passent à la ligne sous eux-mêmes]
+        private readonly TableLayoutPanel _filterBar;
+        private readonly FlowLayoutPanel _paceChips, _categoryChips;
+        private readonly Label _paceTitle, _categoryTitle;
+        private string _paceFilter = SlowPace;
+        private string _categoryFilter;
+        private List<GlobalAnimationData> _visible = new List<GlobalAnimationData>();
 
         // Conducteur : GO / Retour, ligne en cours et suivante, avancement du fondu
         private readonly Panel _cuePanel;
@@ -166,7 +180,42 @@ namespace HLight.Controls
                 if (!LiveTransition.IsRunning) _fadeTimer.Stop();
             };
 
-            Controls.Add(_list);
+            // Bandeau des filtres au-dessus des boutons : allure, puis catégories
+            _filterBar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 4,
+                RowCount = 1,
+                Padding = new Padding(4, 2, 4, 0)
+            };
+            _filterBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _filterBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _filterBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _filterBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _filterBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _paceTitle = filterTitle("Allure", 2);
+            _paceChips = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
+            _categoryTitle = filterTitle("Catégorie", 14);
+            // Les catégories passent à la ligne dans leur colonne (sous les catégories, pas sous les allures)
+            _categoryChips = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty
+            };
+            _filterBar.Controls.Add(_paceTitle, 0, 0);
+            _filterBar.Controls.Add(_paceChips, 1, 0);
+            _filterBar.Controls.Add(_categoryTitle, 2, 0);
+            _filterBar.Controls.Add(_categoryChips, 3, 0);
+            _listArea = new Panel { Dock = DockStyle.Fill };
+            _listArea.Controls.Add(_list);
+            _listArea.Controls.Add(_filterBar);
+
+            Controls.Add(_listArea);
             Controls.Add(_cuePanel);
             Controls.Add(_header);
 
@@ -186,10 +235,27 @@ namespace HLight.Controls
                 var text = value == 0 ? "Instantané" : LiveTransition.FadeText(value);
                 _fadeItem.DropDownItems.Add(new ToolStripMenuItem(text, null, (s, e) => setFade(_menuButton?.Data, value)) { Tag = value });
             }
+            _transitionItem = new ToolStripMenuItem("Transition");
+            foreach (var style in LiveTransition.Styles)
+            {
+                var value = style;
+                _transitionItem.DropDownItems.Add(new ToolStripMenuItem(LiveTransition.StyleName(value), null,
+                    (s, e) => setTransition(_menuButton?.Data, value)) { Tag = value, ToolTipText = LiveTransition.StyleDescription(value) });
+            }
+            _categoryItem = new ToolStripMenuItem("Catégorie");
+            _categoryItem.DropDownItems.Add(new ToolStripMenuItem("(vide)"));
+            _categoryItem.DropDownOpening += (s, e) => fillCategoryMenu();
+            _paceItem = new ToolStripMenuItem("Allure");
+            foreach (var pace in AmbiancePace.All)
+            {
+                var value = pace;
+                _paceItem.DropDownItems.Add(new ToolStripMenuItem(AmbiancePace.Name(value), null, (s, e) => setPace(_menuButton?.Data, value)) { Tag = value ?? SlowPace });
+            }
+            _versionsItem = new ToolStripMenuItem("Créer les versions moyenne et rapide", null, (s, e) => createVersions(_menuButton?.Data));
             _appendCueItem = new ToolStripMenuItem("Ajouter à la fin du conducteur", null, (s, e) => appendCue(_menuButton?.Data));
             _menu.Items.AddRange(new ToolStripItem[]
             {
-                _recallItem, _renameItem, _updateItem, _fadeItem, _appendCueItem, new ToolStripSeparator(), _leftItem, _rightItem, new ToolStripSeparator(), _deleteItem
+                _recallItem, _renameItem, _updateItem, _fadeItem, _transitionItem, new ToolStripSeparator(), _categoryItem, _paceItem, _versionsItem, new ToolStripSeparator(), _appendCueItem, new ToolStripSeparator(), _leftItem, _rightItem, new ToolStripSeparator(), _deleteItem
             });
 
             GlobalAnimations.WatchTempo(_groups);
@@ -212,9 +278,9 @@ namespace HLight.Controls
         /// <summary>Rappelle l'animation globale n° <paramref name="index"/> (0 = première), touche Ctrl+1 … Ctrl+0.</summary>
         public bool Recall(int index, bool instant = false)
         {
-            var all = GlobalAnimations.All;
-            if (index < 0 || index >= all.Count) return false;
-            recall(all[index], instant);
+            // Les touches suivent les boutons affichés (allure et catégorie choisies)
+            if (index < 0 || index >= _visible.Count) return false;
+            recall(_visible[index], instant);
             return true;
         }
 
@@ -230,11 +296,15 @@ namespace HLight.Controls
                 old.Dispose();
             }
             _list.Controls.Clear();
-            var all = GlobalAnimations.All;
+            rebuildFilters();
+            var all = _visible = GlobalAnimations.All.Where(matchesFilters).ToList();
+            var document = ShowStore.Current.Document;
+            var scenes = AmbianceColors.SceneIndex(document);
             for (int i = 0; i < all.Count; i++)
             {
                 var button = new GlobalAnimationButton(all[i])
                 {
+                    Swatches = AmbianceColors.Of(all[i], document, scenes),
                     ShortcutText = i < KeyboardShortcuts.GlobalAnimationKeys.Length
                         ? "Ctrl+" + KeyboardShortcuts.KeyName(KeyboardShortcuts.GlobalAnimationKeys[i])
                         : null,
@@ -247,7 +317,14 @@ namespace HLight.Controls
                 Hints.Set(button, describe(all[i]));
                 _list.Controls.Add(button);
             }
-            if (all.Count == 0) _list.Controls.Add(_emptyLabel);
+            if (all.Count == 0)
+            {
+                _emptyLabel.Text = GlobalAnimations.All.Count == 0
+                    ? "Aucune animation globale. Réglez les groupes (animations des couleurs et des lyres, vitesses, fondus, tempos),\n" +
+                      "puis « + Enregistrer l'état actuel » : un bouton rappellera tout d'un clic."
+                    : "Aucune ambiance avec ces filtres : choisissez une autre allure ou une autre catégorie au-dessus.";
+                _list.Controls.Add(_emptyLabel);
+            }
             updateActive();
             _list.ResumeLayout();
             updateCues();
@@ -267,14 +344,21 @@ namespace HLight.Controls
             else if (e.Button == MouseButtons.Right)
             {
                 _menuButton = button;
-                var index = GlobalAnimations.All.ToList().IndexOf(button.Data);
+                var index = _visible.IndexOf(button.Data);
                 _leftItem.Enabled = index > 0;
-                _rightItem.Enabled = index >= 0 && index < GlobalAnimations.All.Count - 1;
+                _rightItem.Enabled = index >= 0 && index < _visible.Count - 1;
+                var pace = AmbiancePace.Normalize(button.Data.Pace) ?? SlowPace;
+                foreach (ToolStripMenuItem item in _paceItem.DropDownItems) item.Checked = Equals(item.Tag, pace);
+                _paceItem.Text = $"Allure : {AmbiancePace.Name(button.Data.Pace)}";
+                _categoryItem.Text = string.IsNullOrEmpty(button.Data.Category) ? "Catégorie : aucune" : $"Catégorie : {button.Data.Category}";
                 foreach (ToolStripMenuItem item in _fadeItem.DropDownItems)
                 {
                     item.Checked = button.Data.FadeMs == null ? Equals(item.Tag, "default") : Equals(item.Tag, button.Data.FadeMs.Value);
                 }
-                _fadeItem.Text = $"Fondu : {LiveTransition.FadeText(LiveTransition.FadeOf(button.Data.FadeMs))}";
+                _fadeItem.Text = $"Durée : {LiveTransition.FadeText(LiveTransition.FadeOf(button.Data.FadeMs))}";
+                var style = LiveTransition.Normalize(button.Data.Transition);
+                foreach (ToolStripMenuItem item in _transitionItem.DropDownItems) item.Checked = Equals(item.Tag, style);
+                _transitionItem.Text = $"Transition : {LiveTransition.StyleName(style)}";
                 _menu.Show(button, e.Location);
             }
         }
@@ -291,6 +375,14 @@ namespace HLight.Controls
             if (data == null) return;
             GlobalAnimations.SetFade(data.Key, fadeMs);
             StatusNotifier.Show($"Ambiance « {data.Name} » : fondu {LiveTransition.FadeText(LiveTransition.FadeOf(fadeMs))} quand on la rappelle");
+        }
+
+        private void setTransition(GlobalAnimationData data, string style)
+        {
+            if (ShowLock.Refuse("changer la transition de l'ambiance")) return;
+            if (data == null) return;
+            GlobalAnimations.SetTransition(data.Key, style);
+            StatusNotifier.Show($"Ambiance « {data.Name} » : transition {LiveTransition.StyleName(style).ToLowerInvariant()} quand on la rappelle");
         }
 
         // --- Conducteur ---
@@ -349,7 +441,7 @@ namespace HLight.Controls
             {
                 _currentLabel.Text = current != null ? CueList.Describe(current) : "— (pas commencé)";
                 _nextLabel.Text = next != null
-                    ? $"{CueList.Describe(next)} · {LiveTransition.FadeText(CueList.FadeOf(next))}"
+                    ? $"{CueList.Describe(next)} · {CueList.TransitionText(next)}"
                     : "fin du conducteur";
             }
             _goButton.Enabled = next != null;
@@ -394,7 +486,10 @@ namespace HLight.Controls
                 StatusNotifier.Show("Aucun groupe : créez des groupes et réglez leurs animations avant d'enregistrer", isError: true);
                 return;
             }
-            var data = GlobalAnimations.Add(groups);
+            // Rangée dans la catégorie et l'allure affichées : elle reste visible
+            var category = _categoryFilter == NoCategory ? null : _categoryFilter;
+            var pace = _paceFilter == AllPaces || _paceFilter == SlowPace ? null : _paceFilter;
+            var data = GlobalAnimations.Add(groups, category, pace);
             StatusNotifier.Show($"Animation globale « {data.Name} » enregistrée · double-clic pour la renommer");
         }
 
@@ -409,7 +504,146 @@ namespace HLight.Controls
         private void move(GlobalAnimationData data, int delta)
         {
             if (ShowLock.Refuse("déplacer l'ambiance")) return;
-            if (data != null) GlobalAnimations.Move(data.Key, delta);
+            if (data == null) return;
+            // À côté de la voisine affichée (les ambiances cachées par les filtres ne comptent pas)
+            var index = _visible.IndexOf(data);
+            if (index < 0 || index + delta < 0 || index + delta >= _visible.Count) return;
+            var all = GlobalAnimations.All.ToList();
+            GlobalAnimations.Move(data.Key, all.IndexOf(_visible[index + delta]) - all.IndexOf(data));
+        }
+
+        // --- Filtres : allure et catégorie ---
+
+        private bool matchesFilters(GlobalAnimationData data)
+        {
+            if (_paceFilter != AllPaces && (AmbiancePace.Normalize(data.Pace) ?? SlowPace) != _paceFilter) return false;
+            if (_categoryFilter == null) return true;
+            if (_categoryFilter == NoCategory) return string.IsNullOrWhiteSpace(data.Category);
+            return data.Category == _categoryFilter;
+        }
+
+        /// <summary>Boutons des filtres refaits (les catégories viennent des ambiances).</summary>
+        private void rebuildFilters()
+        {
+            var categories = GlobalAnimations.Categories();
+            if (_categoryFilter != null && _categoryFilter != NoCategory && !categories.Contains(_categoryFilter)) _categoryFilter = null;
+            _filterBar.SuspendLayout();
+            foreach (var panel in new[] { _paceChips, _categoryChips })
+            {
+                foreach (Control old in panel.Controls.Cast<Control>().ToList()) old.Dispose();
+                panel.Controls.Clear();
+            }
+            _paceTitle.ForeColor = _categoryTitle.ForeColor = ThemeManager.Palette.MutedText;
+            _categoryTitle.Visible = _categoryChips.Visible = categories.Count > 0;
+            foreach (var pace in new[] { SlowPace, AmbiancePace.Medium, AmbiancePace.Fast, AllPaces })
+            {
+                var value = pace;
+                var text = value == AllPaces ? "Toutes" : AmbiancePace.Name(value == SlowPace ? null : value);
+                _paceChips.Controls.Add(chip(text, _paceFilter == value, () => { _paceFilter = value; Rebuild(); },
+                    value == AllPaces ? "Toutes les allures" : $"Les ambiances à l'allure « {text.ToLowerInvariant()} »"));
+            }
+            if (categories.Count > 0)
+            {
+                _categoryChips.Controls.Add(chip("Toutes", _categoryFilter == null, () => { _categoryFilter = null; Rebuild(); }, "Toutes les catégories"));
+                foreach (var category in categories)
+                {
+                    var value = category;
+                    _categoryChips.Controls.Add(chip(value, _categoryFilter == value, () => { _categoryFilter = value; Rebuild(); },
+                        $"Les ambiances de « {value} » · clic droit sur une ambiance : Catégorie, pour la ranger"));
+                }
+                if (GlobalAnimations.All.Any(x => string.IsNullOrWhiteSpace(x.Category)))
+                {
+                    _categoryChips.Controls.Add(chip("Sans catégorie", _categoryFilter == NoCategory, () => { _categoryFilter = NoCategory; Rebuild(); },
+                        "Les ambiances rangées dans aucune catégorie"));
+                }
+            }
+            _filterBar.ResumeLayout();
+        }
+
+        private static Label filterTitle(string text, int left)
+        {
+            return new Label
+            {
+                Text = text.ToUpperInvariant(),
+                Font = new Font("Segoe UI", 7.5F, FontStyle.Bold),
+                AutoSize = true,
+                ForeColor = ThemeManager.Palette.MutedText,
+                Margin = new Padding(left, 9, 4, 0)
+            };
+        }
+
+        private NoFocusButton chip(string text, bool active, Action click, string hint)
+        {
+            var palette = ThemeManager.Palette;
+            var button = new NoFocusButton
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(0, 24),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 8.5F, active ? FontStyle.Bold : FontStyle.Regular),
+                Margin = new Padding(2, 2, 2, 2),
+                Padding = new Padding(4, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                BackColor = active ? ThemeManager.Accent : palette.Surface,
+                ForeColor = active ? ThemeManager.AccentText : palette.Text
+            };
+            button.FlatAppearance.BorderColor = active ? ThemeManager.Accent : palette.Border;
+            button.Click += (s, e) => click();
+            Hints.Set(button, hint);
+            return button;
+        }
+
+        private void fillCategoryMenu()
+        {
+            var data = _menuButton?.Data;
+            _categoryItem.DropDownItems.Clear();
+            if (data == null) return;
+            _categoryItem.DropDownItems.Add(new ToolStripMenuItem("Aucune", null, (s, e) => setCategory(data, null)) { Checked = string.IsNullOrWhiteSpace(data.Category) });
+            var categories = GlobalAnimations.Categories();
+            if (categories.Count > 0) _categoryItem.DropDownItems.Add(new ToolStripSeparator());
+            foreach (var category in categories)
+            {
+                var value = category;
+                _categoryItem.DropDownItems.Add(new ToolStripMenuItem(value, null, (s, e) => setCategory(data, value)) { Checked = data.Category == value });
+            }
+            _categoryItem.DropDownItems.Add(new ToolStripSeparator());
+            _categoryItem.DropDownItems.Add(new ToolStripMenuItem("Nouvelle catégorie…", null, (s, e) =>
+            {
+                var name = UserPrompts.AskText(FindForm(), "Nouvelle catégorie", $"Ranger « {data.Name} » dans la catégorie :");
+                if (name != null) setCategory(data, name);
+            }));
+        }
+
+        private void setCategory(GlobalAnimationData data, string category)
+        {
+            if (ShowLock.Refuse("ranger l'ambiance")) return;
+            if (data == null) return;
+            // Ses versions moyenne et rapide suivent
+            var baseName = AmbiancePace.BaseName(data.Name);
+            foreach (var version in GlobalAnimations.All.Where(x => x == data || (x.Category == data.Category && AmbiancePace.BaseName(x.Name) == baseName)).ToList())
+            {
+                GlobalAnimations.SetCategory(version.Key, category);
+            }
+            StatusNotifier.Show(category == null ? $"« {data.Name} » : sans catégorie" : $"« {data.Name} » rangée dans « {category} »");
+        }
+
+        private void setPace(GlobalAnimationData data, string pace)
+        {
+            if (ShowLock.Refuse("changer l'allure de l'ambiance")) return;
+            if (data == null) return;
+            GlobalAnimations.SetPace(data.Key, pace);
+            StatusNotifier.Show($"« {data.Name} » : allure {AmbiancePace.Name(pace).ToLowerInvariant()}");
+        }
+
+        private void createVersions(GlobalAnimationData data)
+        {
+            if (ShowLock.Refuse("créer des versions de l'ambiance")) return;
+            if (data == null) return;
+            var made = GlobalAnimations.CreatePaceVersions(data.Key, _groups());
+            StatusNotifier.Show($"« {data.Name} » : {string.Join(" et ", made.Select(x => AmbiancePace.Name(x.Pace).ToLowerInvariant()))} créées " +
+                                "(lyres plus rapides et plus amples, fondu raccourci) · filtre Allure pour les voir");
         }
 
         private void delete(GlobalAnimationData data)
@@ -500,8 +734,11 @@ namespace HLight.Controls
 
         private static string fingerprint()
         {
+            var document = ShowStore.Current.Document;
+            var scenes = AmbianceColors.SceneIndex(document);
             return string.Join("\u001f", GlobalAnimations.All.Select(x =>
-                $"{x.Key}|{x.Name}|{GlobalAnimations.TempoText(x.ColorsTempo)}|{GlobalAnimations.TempoText(x.LyresTempo)}|{x.FadeMs}|{describe(x)}"));
+                $"{x.Key}|{x.Name}|{GlobalAnimations.TempoText(x.ColorsTempo)}|{GlobalAnimations.TempoText(x.LyresTempo)}|{x.FadeMs}|{x.Transition}|{x.Category}|{x.Pace}|{describe(x)}|" +
+                string.Join(",", AmbianceColors.Of(x, document, scenes).Select(c => c.ToArgb()))));
         }
 
         private void GlobalAnimations_ActiveChanged(object sender, EventArgs e) => updateActive();
@@ -520,7 +757,8 @@ namespace HLight.Controls
             return $"« {data.Name} »\n" +
                    "Ambiance active (dernière rappelée) : les changements de tempo s'y enregistrent tout seuls\n" +
                    $"Tempo Couleurs : {GlobalAnimations.TempoText(data.ColorsTempo)} · Lyres : {GlobalAnimations.TempoText(data.LyresTempo)}\n" +
-                   $"Fondu depuis l'ambiance d'avant : {LiveTransition.FadeText(LiveTransition.FadeOf(data.FadeMs))} (Ctrl+clic : sans fondu)\n" +
+                   $"Transition depuis l'ambiance d'avant : {LiveTransition.TransitionText(data.Transition, LiveTransition.FadeOf(data.FadeMs))} (Ctrl+clic : instantané)\n" +
+                   $"{LiveTransition.StyleDescription(data.Transition)}\n" +
                    $"{data.Groups.Count} groupe(s), {animated} animation(s) en cours\n" +
                    "Clic : rappeler · double-clic : renommer · clic droit : fondu, conducteur, autres actions";
         }
@@ -537,6 +775,8 @@ namespace HLight.Controls
             BackColor = palette.Surface;
             _header.BackColor = palette.Surface;
             _list.BackColor = palette.Canvas;
+            _listArea.BackColor = _filterBar.BackColor = palette.Canvas;
+            rebuildFilters();
             _titleLabel.ForeColor = palette.Text;
             _hintLabel.ForeColor = palette.MutedText;
             _emptyLabel.ForeColor = palette.MutedText;
@@ -577,6 +817,7 @@ namespace HLight.Controls
     {
         private static readonly Font NameFont = new Font("Segoe UI", 10.5F, FontStyle.Bold);
         private static readonly Font InfoFont = new Font("Segoe UI", 8F);
+        private static readonly Font PaceFont = new Font("Segoe UI", 6.5F, FontStyle.Bold);
         private bool _isActive;
         private bool _hover;
         private string _shortcutText;
@@ -590,6 +831,9 @@ namespace HLight.Controls
         }
 
         public GlobalAnimationData Data { get; }
+
+        /// <summary>Couleurs de l'ambiance (une pastille chacune, à droite de la ligne Couleurs).</summary>
+        public IReadOnlyList<Color> Swatches { get; set; } = new Color[0];
 
         public bool IsActive
         {
@@ -645,21 +889,63 @@ namespace HLight.Controls
                 g.DrawPath(pen, path);
             }
             var nameBounds = new Rectangle(8, 4, Width - 16, 22);
-            TextRenderer.DrawText(g, Data.Name, NameFont, nameBounds, text,
+            TextRenderer.DrawText(g, AmbiancePace.BaseName(Data.Name), NameFont, nameBounds, text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             // Tempos enregistrés, un par ligne (la touche à droite de la dernière)
+            var swatchesWidth = paintSwatches(g, 27, _isActive ? ThemeManager.AccentText : palette.Border);
             TextRenderer.DrawText(g, $"Couleurs : {GlobalAnimations.TempoText(Data.ColorsTempo)}", InfoFont,
-                new Rectangle(8, 27, Width - 16, 14), muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                new Rectangle(8, 27, Width - 16 - swatchesWidth, 14), muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            var paceWidth = paintPace(g, 41);
             TextRenderer.DrawText(g, $"Lyres : {GlobalAnimations.TempoText(Data.LyresTempo)}", InfoFont,
-                new Rectangle(8, 41, Width - 16, 14), muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                new Rectangle(8, 41, Width - 16 - paceWidth, 14), muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             var fade = LiveTransition.FadeOf(Data.FadeMs);
-            TextRenderer.DrawText(g, fade > 0 ? $"Fondu : {LiveTransition.FadeText(fade)}" : "Sans fondu", InfoFont,
+            TextRenderer.DrawText(g, fade > 0 ? $"{LiveTransition.StyleName(Data.Transition)} : {LiveTransition.FadeText(fade)}" : "Sans fondu", InfoFont,
                 new Rectangle(8, 55, Width - 60, 14), muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             if (!string.IsNullOrEmpty(_shortcutText))
             {
                 TextRenderer.DrawText(g, _shortcutText, InfoFont, new Rectangle(0, 0, Width - 8, Height - 5), muted,
                     TextFormatFlags.Right | TextFormatFlags.Bottom | TextFormatFlags.NoPadding);
             }
+        }
+
+        /// <summary>Allure moyenne ou rapide : étiquette à droite de la ligne <paramref name="top"/> ; rend la largeur prise.</summary>
+        private int paintPace(Graphics g, int top)
+        {
+            var pace = AmbiancePace.Normalize(Data.Pace);
+            if (pace == null) return 0;
+            var text = pace == AmbiancePace.Fast ? "▸▸▸ RAPIDE" : "▸▸ MOYEN";
+            var size = TextRenderer.MeasureText(g, text, PaceFont, Size.Empty, TextFormatFlags.NoPadding);
+            var rect = new Rectangle(Width - 9 - size.Width - 8, top, size.Width + 8, 14);
+            var color = pace == AmbiancePace.Fast ? Color.FromArgb(220, 70, 50) : Color.FromArgb(230, 150, 30);
+            using (var path = rounded(rect, 3))
+            using (var brush = new SolidBrush(color))
+            {
+                g.FillPath(brush, path);
+            }
+            TextRenderer.DrawText(g, text, PaceFont, rect, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            return rect.Width + 4;
+        }
+
+        /// <summary>Pastilles des couleurs, alignées à droite sur la ligne <paramref name="top"/> ; rend la largeur prise.</summary>
+        private int paintSwatches(Graphics g, int top, Color outline)
+        {
+            if (Swatches == null || Swatches.Count == 0) return 0;
+            const int size = 12, gap = 3;
+            var x = Width - 9 - size;
+            using (var pen = new Pen(outline, 1f))
+            {
+                for (int i = Swatches.Count - 1; i >= 0; i--)
+                {
+                    using (var brush = new SolidBrush(Swatches[i]))
+                    {
+                        g.FillEllipse(brush, x, top + 1, size, size);
+                        g.DrawEllipse(pen, x, top + 1, size, size);
+                    }
+                    x -= size + gap;
+                }
+            }
+            return Swatches.Count * (size + gap) + 4;
         }
 
         private static GraphicsPath rounded(RectangleF r, float radius)

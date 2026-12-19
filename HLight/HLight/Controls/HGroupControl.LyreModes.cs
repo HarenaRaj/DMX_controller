@@ -179,7 +179,7 @@ namespace HLight.Controls
                     _offsetStepTimer.Stop();
                     var pending = _pendingLeadStep;
                     _pendingLeadStep = -1;
-                    if (!IsDisposed && _isPlayAnimation && pending >= 0) showAnimationStep(pending);
+                    if (!IsDisposed && _isPlayAnimation && pending >= 0 && !LiveOutput.AnimationsFrozen) showAnimationStep(pending);
                 };
                 Disposed += (s, e) => _offsetStepTimer.Dispose();
             }

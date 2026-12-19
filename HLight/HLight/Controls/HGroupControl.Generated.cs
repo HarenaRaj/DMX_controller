@@ -225,7 +225,29 @@ namespace HLight.Controls
         }
 
         /// <summary>Nouvelle animation « mouvement généré » à la fin de la liste de cette partie.</summary>
-        private Animation addMovementAnimation(MovementData movement, string name, int speed)
+        /// <summary>
+        /// Mouvement de clé <paramref name="key"/> dans cette liste : créé s'il n'y est pas, sinon remis à jour
+        /// (versions moyenne et rapide des ambiances, qui ont leur copie élargie du mouvement).
+        /// </summary>
+        public void EnsureMovementAnimation(Guid key, MovementData movement, string name, int speed)
+        {
+            var existing = Animations.FirstOrDefault(x => x.Key == key);
+            if (existing != null)
+            {
+                if (existing.Movement == null || !existing.Movement.SameAs(movement) || existing.Name != name)
+                {
+                    updateMovementAnimation(existing, movement, name, existing.Speed);
+                }
+                return;
+            }
+            var editing = _editedAnimation;
+            addMovementAnimation(movement, name, speed, key, fader: 1);
+            // Ajouté en arrière-plan : l'éditeur garde l'animation qu'il montrait
+            _editedAnimation = editing;
+            refreshAnimationEditor();
+        }
+
+        private Animation addMovementAnimation(MovementData movement, string name, int speed, Guid? key = null, int? fader = null)
         {
             var index = Animations.Count == 0 ? 1 : Animations.Max(x => x.Order) + 1;
             var animation = new Animation
@@ -234,8 +256,8 @@ namespace HLight.Controls
                 Order = index,
                 Movement = movement.Clone(),
                 Speed = speed,
-                Fader = _channelFaderBar?.ChannelTrackBar.Value ?? 1,
-                Key = Guid.NewGuid(),
+                Fader = fader ?? _channelFaderBar?.ChannelTrackBar.Value ?? 1,
+                Key = key ?? Guid.NewGuid(),
                 GroupId = Group.Id
             };
             _animationRepository.InsertAnimation(animation);

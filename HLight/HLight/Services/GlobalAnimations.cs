@@ -27,9 +27,9 @@ namespace HLight.Services
         public static GlobalAnimationData Find(Guid key) => Document.GlobalAnimations.FirstOrDefault(x => x.Key == key);
 
         /// <summary>Enregistre l'état actuel dans une nouvelle animation globale.</summary>
-        public static GlobalAnimationData Add(IEnumerable<HGroupControl> groups)
+        public static GlobalAnimationData Add(IEnumerable<HGroupControl> groups, string category = null, string pace = null)
         {
-            var data = new GlobalAnimationData { Key = Guid.NewGuid(), Name = nextName() };
+            var data = new GlobalAnimationData { Key = Guid.NewGuid(), Name = nextName(), Category = category, Pace = AmbiancePace.Normalize(pace) };
             fill(data, groups);
             Document.GlobalAnimations.Add(data);
             ShowStore.Current.MarkChanged($"Animation globale « {data.Name} » enregistrée");
@@ -91,17 +91,104 @@ namespace HLight.Services
             ShowStore.Current.MarkChanged($"Fondu de l'ambiance « {data.Name} » : {LiveTransition.FadeText(LiveTransition.FadeOf(fadeMs))}");
         }
 
+        /// <summary>Catégories des ambiances, dans l'ordre où elles apparaissent.</summary>
+        public static List<string> Categories()
+        {
+            return Document.GlobalAnimations.Select(x => x.Category).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+        }
+
+        public static void SetCategory(Guid key, string category)
+        {
+            var data = Find(key);
+            category = string.IsNullOrWhiteSpace(category) ? null : category.Trim();
+            if (data == null || data.Category == category) return;
+            data.Category = category;
+            ShowStore.Current.MarkChanged(category == null ? $"Ambiance « {data.Name} » : sans catégorie" : $"Ambiance « {data.Name} » rangée dans « {category} »");
+        }
+
+        public static void SetPace(Guid key, string pace)
+        {
+            var data = Find(key);
+            pace = AmbiancePace.Normalize(pace);
+            if (data == null || data.Pace == pace) return;
+            data.Pace = pace;
+            ShowStore.Current.MarkChanged($"Ambiance « {data.Name} » : allure {AmbiancePace.Name(pace).ToLowerInvariant()}");
+        }
+
+        /// <summary>
+        /// Crée (ou refait) les versions moyenne et rapide de l'ambiance, juste après elle.
+        /// Une version qui existe déjà (même nom de base, même catégorie, même allure) est remplacée à sa place.
+        /// </summary>
+        public static List<GlobalAnimationData> CreatePaceVersions(Guid key, IEnumerable<HGroupControl> groups)
+        {
+            var parts = (groups ?? Enumerable.Empty<HGroupControl>()).Where(x => !x.IsDisposed)
+                .SelectMany(x => x.Parts).Distinct().ToList();
+            var source = Find(key);
+            var made = new List<GlobalAnimationData>();
+            if (source == null) return made;
+            var list = Document.GlobalAnimations;
+            var baseName = AmbiancePace.BaseName(source.Name);
+            var insertAt = list.IndexOf(source) + 1;
+            foreach (var pace in new[] { AmbiancePace.Medium, AmbiancePace.Fast })
+            {
+                if (pace == AmbiancePace.Normalize(source.Pace)) continue;
+                var result = AmbiancePace.MakeVersion(source, Document, pace);
+                var version = result.Ambiance;
+                // Mouvements élargis : dans la liste de chaque lyre à l'écran (sinon directement dans le show)
+                var missing = new AmbiancePace.Version();
+                foreach (var copy in result.Movements)
+                {
+                    var part = parts.FirstOrDefault(x => x.Group.Key == copy.PartKey);
+                    if (part != null) part.EnsureMovementAnimation(copy.Key, copy.Movement, copy.Name, copy.Speed);
+                    else missing.Movements.Add(copy);
+                }
+                AmbiancePace.AddMovements(Document, missing);
+                var existing = list.FirstOrDefault(x => x != source && x.Category == source.Category
+                    && AmbiancePace.Normalize(x.Pace) == pace && AmbiancePace.BaseName(x.Name) == baseName);
+                if (existing != null)
+                {
+                    // Même clé : le conducteur qui la cite la garde
+                    version.Key = existing.Key;
+                    version.Name = existing.Name;
+                    var at = list.IndexOf(existing);
+                    list[at] = version;
+                    insertAt = at + 1;
+                }
+                else
+                {
+                    list.Insert(Math.Min(insertAt, list.Count), version);
+                    insertAt++;
+                }
+                made.Add(version);
+            }
+            ShowStore.Current.MarkChanged($"Versions moyenne et rapide de « {source.Name} »");
+            return made;
+        }
+
+        /// <summary>Type de transition de l'ambiance depuis la précédente (null : fondu).</summary>
+        public static void SetTransition(Guid key, string transition)
+        {
+            var data = Find(key);
+            if (data == null) return;
+            transition = transition == null || LiveTransition.Normalize(transition) == LiveTransition.Fade ? null : transition;
+            if (data.Transition == transition) return;
+            data.Transition = transition;
+            ShowStore.Current.MarkChanged($"Transition de l'ambiance « {data.Name} » : {LiveTransition.StyleName(transition)}");
+        }
+
         /// <summary>
         /// Rappelle une animation globale : ses deux tempos, puis chaque groupe (un groupe créé depuis,
-        /// absent de l'animation globale, est éteint). La sortie fond depuis ce qu'elle envoyait :
-        /// durée <paramref name="fadeMs"/> (null : celle de l'ambiance, 0 : instantané).
+        /// absent de l'animation globale, est éteint). La sortie passe de ce qu'elle envoyait à la nouvelle :
+        /// durée <paramref name="fadeMs"/> (null : celle de l'ambiance, 0 : instantané), type
+        /// <paramref name="transition"/> (null : celui de l'ambiance).
         /// </summary>
-        public static void Recall(GlobalAnimationData data, IEnumerable<HGroupControl> groups, int? fadeMs = null)
+        public static void Recall(GlobalAnimationData data, IEnumerable<HGroupControl> groups, int? fadeMs = null, string transition = null)
         {
             if (data == null) return;
             var fade = LiveTransition.FadeOf(fadeMs ?? data.FadeMs);
-            // Avant tout changement : chaque LED garde ce qu'elle envoie comme point de départ du fondu
-            LiveTransition.Begin(fade);
+            var style = LiveTransition.Normalize(transition ?? data.Transition);
+            // Avant tout changement : chaque LED garde ce qu'elle envoie comme point de départ de la transition
+            LiveTransition.Begin(fade, style, Document);
             // Tempo réglé juste avant : gardé dans l'ambiance d'avant
             flushTempo();
             // Tempos d'abord : les animations relancées ensuite gardent leur propre suivi du tempo
@@ -120,7 +207,7 @@ namespace HLight.Services
                 group.ApplyGlobalState(data.Groups.FirstOrDefault(x => x.GroupKey == group.Group.Key));
             }
             setActive(data.Key);
-            StatusNotifier.Show($"Animation globale « {data.Name} » · fondu {LiveTransition.FadeText(fade)} · Couleurs {TempoText(data.ColorsTempo)} · Lyres {TempoText(data.LyresTempo)}");
+            StatusNotifier.Show($"Animation globale « {data.Name} » · {LiveTransition.TransitionText(style, fade).ToLowerInvariant()} · Couleurs {TempoText(data.ColorsTempo)} · Lyres {TempoText(data.LyresTempo)}");
         }
 
         /// <summary>Tempo enregistré, pour le bouton : « 120 BPM » ou « vitesse » (sans synchro).</summary>

@@ -17,7 +17,7 @@ namespace HLight
     {
         private ToolStripMenuItem _dmxLogMenuItem;
         private MainLightState _loggedMainLight;
-        private bool _loggedBlackout, _loggedRest;
+        private bool _loggedBlackout, _loggedRest, _loggedMainLightsLifted;
 
         /// <summary>À construire avant d'appliquer le thème.</summary>
         private void buildToolsMenu()
@@ -69,6 +69,11 @@ namespace HLight
                 {
                     _loggedRest = LiveOutput.Rest;
                     DmxLog.Note(LiveOutput.Rest ? "Fondu au noir activé" : "Fondu au noir désactivé");
+                }
+                if (LiveOutput.MainLightsLifted != _loggedMainLightsLifted)
+                {
+                    _loggedMainLightsLifted = LiveOutput.MainLightsLifted;
+                    if (LiveOutput.Rest) DmxLog.Note(_loggedMainLightsLifted ? "Fondu au noir levé pour la lumière principale" : "Fondu au noir remis sur la lumière principale");
                 }
             };
             this.FormClosed += (s, e) => DmxLog.Stop();

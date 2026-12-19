@@ -131,6 +131,12 @@ namespace HLight.Services
         public static void Apply(long nowMs)
         {
             if (_effects.Count == 0) return;
+            // Fondu au noir : effets figés, ils reprennent où ils étaient
+            if (LiveOutput.AnimationsFrozen)
+            {
+                foreach (var effect in _effects) effect.LastMs = nowMs;
+                return;
+            }
 
             var removedAny = false;
             var step = Math.Max(1, StepMs());

@@ -162,6 +162,8 @@ namespace HLight.Services
             m.TargetX = clamp(m.TargetX, -50, 50);
             m.TargetDepth = clamp(m.TargetDepth, -50, 50);
             m.TargetHeight = clamp(m.TargetHeight, -10, 30);
+            if (m.Zoom != null) m.Zoom = Math.Max(0, Math.Min(255, m.Zoom.Value));
+            m.ZoomTo = m.Zoom == null || m.ZoomTo == null || m.ZoomTo.Value == m.Zoom.Value ? (int?)null : Math.Max(0, Math.Min(255, m.ZoomTo.Value));
             return m;
         }
 
@@ -519,25 +521,45 @@ namespace HLight.Services
                     var pose = poses[l][i * SubSteps];
                     var pan = LyreKinematics.PanDmx16(lyre.Calibration, pose.Pan);
                     var tilt = LyreKinematics.TiltDmx16(lyre.Calibration, pose.Tilt);
+                    var channels = new List<LedChannel>
+                    {
+                        channel(ChannelType.Pan, pan >> 8, lyre.LedId),
+                        channel(ChannelType.PanFine, pan & 0xFF, lyre.LedId),
+                        channel(ChannelType.Tilt, tilt >> 8, lyre.LedId),
+                        channel(ChannelType.TiltFine, tilt & 0xFF, lyre.LedId),
+                        // 0 = moteurs les plus rapides : la tête suit les pas sans retard
+                        channel(ChannelType.PanTiltSpeed, 0, lyre.LedId)
+                    };
+                    if (m.Zoom != null) channels.Add(channel(ChannelType.Zoom, ZoomAt(m, i / (double)m.Points), lyre.LedId));
                     scene.Leds.Add(new Led
                     {
                         Id = lyre.LedId,
                         Key = lyre.LedKey,
                         Name = lyre.Name,
-                        Channels = new List<LedChannel>
-                        {
-                            channel(ChannelType.Pan, pan >> 8, lyre.LedId),
-                            channel(ChannelType.PanFine, pan & 0xFF, lyre.LedId),
-                            channel(ChannelType.Tilt, tilt >> 8, lyre.LedId),
-                            channel(ChannelType.TiltFine, tilt & 0xFF, lyre.LedId),
-                            // 0 = moteurs les plus rapides : la tête suit les pas sans retard
-                            channel(ChannelType.PanTiltSpeed, 0, lyre.LedId)
-                        }
+                        Channels = channels
                     });
                 }
                 scenes.Add(scene);
             }
             return scenes;
+        }
+
+        /// <summary>
+        /// Zoom à l'instant <paramref name="t"/> du tour (0 à 1) : fixe, ou qui va de Zoom (début) à ZoomTo (mi-tour) et revient.
+        /// </summary>
+        public static int ZoomAt(MovementData m, double t)
+        {
+            if (m.Zoom == null) return 0;
+            if (m.ZoomTo == null) return m.Zoom.Value;
+            var phase = 1 - Math.Abs(1 - 2 * (t - Math.Floor(t)));
+            return (int)Math.Round(m.Zoom.Value + (m.ZoomTo.Value - m.Zoom.Value) * phase);
+        }
+
+        /// <summary>Ouverture du faisceau pour un zoom : « serré », « large », « ouvert à 40 % ».</summary>
+        public static string ZoomText(int zoom)
+        {
+            var open = (int)Math.Round((255 - zoom) * 100 / 255.0);
+            return open <= 0 ? "serré" : open >= 100 ? "large" : $"ouvert à {open} %";
         }
 
         /// <summary>« Cercle 20° × 20° · vise devant, 30° vers le haut · 16 pas par tour · en miroir ».</summary>
@@ -553,6 +575,11 @@ namespace HLight.Services
             if (m.Reverse) text += " · sens inverse";
             if (!m.Focus && GoesAroundVertical(m)) text += " · aller-retour (tour de la verticale)";
             if (withSpread && m.Spread != MovementData.Together && !IsGroupShape(m.Shape)) text += " · " + SpreadName(m.Spread).ToLowerInvariant();
+            if (m.Zoom != null)
+            {
+                text += m.ZoomTo == null ? $" · zoom {ZoomText(m.Zoom.Value)}"
+                    : $" · zoom qui respire ({ZoomText(m.Zoom.Value)} → {ZoomText(m.ZoomTo.Value)})";
+            }
             return text;
         }
 

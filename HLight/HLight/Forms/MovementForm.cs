@@ -31,7 +31,9 @@ namespace HLight.Forms
         private readonly Label _focusNote;
         private readonly FlowLayoutPanel _aimRow, _elevationRow, _targetRow;
         private IReadOnlyList<LyreCalibrationData> _calibrations;
-        private readonly ComboBox _points, _spread;
+        private readonly ComboBox _points, _spread, _zoomMode;
+        private readonly TrackBar _zoomFrom, _zoomTo;
+        private readonly Label _zoomFromValue, _zoomToValue, _zoomToText;
         private readonly CheckBox _reverse, _allLyres, _livePreview;
         private readonly TextBox _name;
         private readonly NoFocusButton _recenterButton, _calibrateButton, _saveButton, _cancelButton;
@@ -54,7 +56,7 @@ namespace HLight.Forms
             IReadOnlyList<LyreCalibrationData> calibrations = null)
         {
             Text = isNew ? "Nouveau mouvement des lyres" : "Régler le mouvement";
-            Size = new Size(1100, 800);
+            Size = new Size(1100, 860);
             _lowestElevation = lowestElevation;
             _calibrations = calibrations ?? new LyreCalibrationData[0];
             StartPosition = FormStartPosition.CenterParent;
@@ -190,6 +192,25 @@ namespace HLight.Forms
             };
             addRow(layout, "Pas par tour", inline(_points, text("plus de pas : tracé plus fin ; au tempo : un pas par temps")));
 
+            // Zoom : ne change pas, fixe, ou qui respire (du début du tour à la mi-tour, puis retour)
+            _zoomMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110, Font = TextFont };
+            _zoomMode.Items.AddRange(new object[] { "Ne change pas", "Fixe", "Respire" });
+            _zoomMode.SelectedIndex = _movement.Zoom == null ? 0 : _movement.ZoomTo == null ? 1 : 2;
+            _zoomFrom = slider(0, 100, opening(_movement.Zoom ?? 255), 80);
+            _zoomTo = slider(0, 100, opening(_movement.ZoomTo ?? 0), 80);
+            _zoomFromValue = valueLabel(90);
+            _zoomToValue = valueLabel(90);
+            _zoomToText = text("→");
+            _zoomMode.SelectedIndexChanged += (s, e) => { readZoom(); changed(); };
+            _zoomFrom.ValueChanged += (s, e) => { readZoom(); changed(); };
+            _zoomTo.ValueChanged += (s, e) => { readZoom(); changed(); };
+            Hints.Set(_zoomMode, "Zoom des lyres pendant ce mouvement :\n" +
+                "Ne change pas : le zoom reste où il est · Fixe : toujours la même ouverture\n" +
+                "Respire : le faisceau s'ouvre ou se resserre jusqu'à la mi-tour, puis revient");
+            Hints.Set(_zoomFrom, "Ouverture du faisceau : à gauche serré (faisceau fin), à droite large");
+            Hints.Set(_zoomTo, "Ouverture à mi-tour (Respire) : à gauche serré, à droite large");
+            addRow(layout, "Zoom", inline(_zoomMode, _zoomFrom, _zoomFromValue, _zoomToText, _zoomTo, _zoomToValue));
+
             _reverse = new CheckBox { Text = "Sens inverse", Checked = _movement.Reverse, AutoSize = true, Font = TextFont };
             _reverse.CheckedChanged += (s, e) => { _movement.Reverse = _reverse.Checked; changed(); };
             addRow(layout, "Sens", _reverse);
@@ -250,7 +271,7 @@ namespace HLight.Forms
                     e.Handled = true;
                     Close();
                 }
-                else if (e.KeyCode == Keys.Enter && !_points.DroppedDown && !_spread.DroppedDown)
+                else if (e.KeyCode == Keys.Enter && !_points.DroppedDown && !_spread.DroppedDown && !_zoomMode.DroppedDown)
                 {
                     e.Handled = e.SuppressKeyPress = true;
                     save();
@@ -342,7 +363,7 @@ namespace HLight.Forms
             foreach (var label in _texts) label.ForeColor = palette.Text;
             foreach (var label in _notes) label.ForeColor = palette.MutedText;
             foreach (var check in new[] { _reverse, _allLyres, _livePreview, _focus }) check.ForeColor = palette.Text;
-            foreach (var bar in new[] { _amplitudePan, _amplitudeTilt, _azimuth, _elevation }) bar.BackColor = BackColor;
+            foreach (var bar in new[] { _amplitudePan, _amplitudeTilt, _azimuth, _elevation, _zoomFrom, _zoomTo }) bar.BackColor = BackColor;
             styleButton(_recenterButton, false);
             styleButton(_calibrateButton, false);
             styleButton(_saveButton, true);
@@ -407,6 +428,11 @@ namespace HLight.Forms
             _elevationValue.Text = aim.Length > 1 ? aim[1] : "";
             _stepValue.Text = $"un pas toutes les {CycleMs / (double)_movement.Points / 1000.0:0.00} s";
             _spreadNote.Text = MovementGenerator.SpreadDescription(_movement.Spread);
+            _zoomFrom.Enabled = _movement.Zoom != null;
+            _zoomFromValue.Visible = _movement.Zoom != null;
+            _zoomTo.Visible = _zoomToText.Visible = _zoomToValue.Visible = _zoomMode.SelectedIndex == 2;
+            _zoomFromValue.Text = MovementGenerator.ZoomText(zoomOf(_zoomFrom.Value));
+            _zoomToValue.Text = MovementGenerator.ZoomText(zoomOf(_zoomTo.Value));
             _preview.SetMovement(_movement, CycleMs, _lyres, _lowestElevation, _calibrations);
             refreshPlan();
         }
@@ -433,6 +459,19 @@ namespace HLight.Forms
             _plan.SetLyres(items);
             _plan.SetTarget(true, _movement.TargetX, _movement.TargetDepth);
         }
+
+        /// <summary>Zoom du mouvement d'après la liste et les curseurs (ouverture en %).</summary>
+        private void readZoom()
+        {
+            var mode = _zoomMode.SelectedIndex;
+            _movement.Zoom = mode == 0 ? (int?)null : zoomOf(_zoomFrom.Value);
+            _movement.ZoomTo = mode == 2 ? zoomOf(_zoomTo.Value) : (int?)null;
+        }
+
+        /// <summary>Canal Zoom (255 = serré) → ouverture du faisceau en % (0 = serré, 100 = large).</summary>
+        private static int opening(int zoom) => (int)Math.Round((255 - zoom) * 100 / 255.0);
+
+        private static int zoomOf(int opening) => (int)Math.Round(255 - opening * 255 / 100.0);
 
         private void updateCycleLimits()
         {

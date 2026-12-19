@@ -191,5 +191,20 @@ namespace HLight.Properties
                 this["AutosaveVersions"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("15")]
+        public int RestFloorPercent
+        {
+            get
+            {
+                return ((int)(this["RestFloorPercent"]));
+            }
+            set
+            {
+                this["RestFloorPercent"] = value;
+            }
+        }
     }
 }

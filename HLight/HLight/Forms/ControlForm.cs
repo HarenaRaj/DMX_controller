@@ -862,7 +862,7 @@ namespace HLight
             }
             if (e.KeyCode == KeyboardShortcuts.Rest)
             {
-                LiveOutput.Rest = !LiveOutput.Rest;
+                LiveOutput.ToggleRest();
                 e.Handled = true;
                 return;
             }

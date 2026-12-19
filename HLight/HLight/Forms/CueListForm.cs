@@ -24,6 +24,10 @@ namespace HLight.Forms
         private const int ColumnAmbiance = 1;
         private const int ColumnNote = 2;
         private const int ColumnFade = 3;
+        private const int ColumnTransition = 4;
+
+        /// <summary>Valeur de la colonne Transition pour « celle de l'ambiance ».</summary>
+        private const string AmbianceTransition = "ambiance";
 
         /// <summary>Valeur de la colonne Fondu pour « celui de l'ambiance ».</summary>
         private const int AmbianceFade = -1;
@@ -39,7 +43,7 @@ namespace HLight.Forms
         public CueListForm(IEnumerable<CueData> cues, Guid? currentKey)
         {
             Text = "Conducteur";
-            Size = new Size(820, 600);
+            Size = new Size(960, 600);
             MinimumSize = new Size(640, 420);
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
@@ -49,7 +53,7 @@ namespace HLight.Forms
 
             _currentKey = currentKey;
             // Copie : la fenêtre travaille dessus, le show ne change qu'avec « Enregistrer »
-            _cues = cues.Select(x => new CueData { Key = x.Key, AmbianceKey = x.AmbianceKey, Note = x.Note, FadeMs = x.FadeMs }).ToList();
+            _cues = cues.Select(x => new CueData { Key = x.Key, AmbianceKey = x.AmbianceKey, Note = x.Note, FadeMs = x.FadeMs, Transition = x.Transition }).ToList();
             _ambiances = GlobalAnimations.All.Select(x => new Choice(x.Key.ToString(), x.Name)).ToList();
             foreach (var missing in _cues.Select(x => x.AmbianceKey).Distinct().Where(x => GlobalAnimations.Find(x) == null))
             {
@@ -164,7 +168,8 @@ namespace HLight.Forms
             for (int i = 0; i < _cues.Count; i++)
             {
                 var cue = _cues[i];
-                _grid.Rows.Add((i + 1).ToString(), cue.AmbianceKey.ToString(), cue.Note ?? "", cue.FadeMs ?? AmbianceFade);
+                _grid.Rows.Add((i + 1).ToString(), cue.AmbianceKey.ToString(), cue.Note ?? "", cue.FadeMs ?? AmbianceFade,
+                    cue.Transition == null ? AmbianceTransition : LiveTransition.Normalize(cue.Transition));
             }
             if (_cues.Count > 0)
             {
@@ -275,6 +280,10 @@ namespace HLight.Forms
                     var fade = value is int ms ? ms : AmbianceFade;
                     cue.FadeMs = fade == AmbianceFade ? (int?)null : fade;
                     break;
+                case ColumnTransition:
+                    var style = value as string;
+                    cue.Transition = style == null || style == AmbianceTransition ? null : style;
+                    break;
             }
         }
 
@@ -340,12 +349,27 @@ namespace HLight.Forms
             fades.AddRange(LiveTransition.PresetFadesMs.Select(x => new FadeChoice(x, LiveTransition.FadeText(x))));
             grid.Columns.Add(new DataGridViewComboBoxColumn
             {
-                HeaderText = "Fondu",
+                HeaderText = "Durée",
                 Width = 130,
                 DataSource = fades,
                 ValueMember = nameof(FadeChoice.Value),
                 DisplayMember = nameof(FadeChoice.Text),
                 ValueType = typeof(int),
+                FlatStyle = FlatStyle.Flat,
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+
+            var transitions = new List<Choice> { new Choice(AmbianceTransition, "De l'ambiance") };
+            transitions.AddRange(LiveTransition.Styles.Select(x => new Choice(x, LiveTransition.StyleName(x))));
+            grid.Columns.Add(new DataGridViewComboBoxColumn
+            {
+                HeaderText = "Transition",
+                Width = 150,
+                DataSource = transitions,
+                ValueMember = nameof(Choice.Value),
+                DisplayMember = nameof(Choice.Text),
+                ValueType = typeof(string),
                 FlatStyle = FlatStyle.Flat,
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,
                 SortMode = DataGridViewColumnSortMode.NotSortable

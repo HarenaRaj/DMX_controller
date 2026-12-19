@@ -41,6 +41,8 @@ namespace HLight.Services
             get { return _state; }
             set
             {
+                // Allumée pendant le fondu au noir (même état redemandé) : le fondu est levé pour elle seule
+                if (value != MainLightState.Off) LiveOutput.LiftRestForMainLights();
                 if (value == _state) return;
                 _state = value;
                 if (value != MainLightState.Off) _lastOnState = value;

@@ -732,6 +732,8 @@ namespace HLight.Controls
         {
             // Synchro tempo : les pas viennent de LiveTempo (HGroupControl.Tempo.cs)
             if (sender is Timer && Tempo.IsDriving) return;
+            // Fondu au noir : lecture auto figée
+            if (sender is Timer && LiveOutput.AnimationsFrozen) return;
             if (_currentPanel == null || _currentPanel.Controls.Count == 0) return;
             if (_iAuto >= _currentPanel.Controls.Count) _iAuto = 0;
             var sceneControl = (HSceneButton)_currentPanel.Controls[_iAuto];

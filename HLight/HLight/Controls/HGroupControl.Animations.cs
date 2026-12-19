@@ -153,6 +153,7 @@ namespace HLight.Controls
             AnimationContextMenu.Items.Insert(0, _stopAnimationMenuItem);
             AnimationContextMenu.Items.Insert(1, _saveDefaultMenuItem);
             AnimationContextMenu.Items.Insert(2, _addStepsMenuItem);
+            AnimationContextMenu.Items.Insert(3, createRenameAnimationMenuItem());
 
             Hints.Set(_animationPlayPauseButton, "Pause / reprise de l'animation en cours\n" +
                 "Sans animation en cours : lance l'animation affichée dans l'éditeur");
@@ -306,6 +307,8 @@ namespace HLight.Controls
             if (sender is Timer && animationFollowsTempo) return;
             // Lyre liée : ses pas viennent de la lyre meneuse (HGroupControl.LyreModes.cs)
             if (sender is Timer && followingLyreLead()) return;
+            // Fondu au noir : animation figée, elle reprend au pas suivant
+            if (sender is Timer && LiveOutput.AnimationsFrozen) return;
             showNextAnimationStep();
             leadLyreFollowers();
         }

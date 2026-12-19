@@ -429,24 +429,7 @@ namespace HLight.Forms
         private static bool strobeOpen(HLedControl ledControl, int value, bool hasStrobe, long nowMs)
         {
             if (!hasStrobe) return true;
-            var type = ledControl.Led.StoreLed?.Type;
-            var beam = type == LedType.BeamWash7 || type == LedType.BeamWash7Hsi;
-            double speed;
-            if (beam)
-            {
-                if (value >= FixtureDmx.BeamOpen - 1 && value <= FixtureDmx.BeamOpen + 2) return true;
-                if (value <= 3 || value >= 252) return false;
-                speed = value <= FixtureDmx.BeamStrobeFast
-                    ? (value - FixtureDmx.BeamStrobeSlow) / (double)(FixtureDmx.BeamStrobeFast - FixtureDmx.BeamStrobeSlow)
-                    : 0.6;
-            }
-            else
-            {
-                if (value <= 0) return true;
-                speed = value / 255.0;
-            }
-            var period = 500 - 430 * speed;   // ms entre deux éclairs
-            return nowMs % (long)period < period * 0.3;
+            return FixtureDmx.StrobeLit(ledControl.Led.StoreLed?.Type, value, nowMs);
         }
 
         /// <summary>Direction montrée : rejoint la direction demandée en douceur (moteurs de la lyre).</summary>

@@ -29,6 +29,31 @@ namespace HLight.Services
             return value;
         }
 
+        /// <summary>
+        /// Stroboscope simulé pour les aperçus (univers, scène 3D) : la lumière est-elle allumée à <paramref name="nowMs"/> ?
+        /// <paramref name="dmxValue"/> : valeur envoyée sur le canal Strobe (après <see cref="ToDmx"/>).
+        /// Éclairs de lent (2 par seconde) à rapide (≈ 14 par seconde), allumés 30 % du temps.
+        /// </summary>
+        public static bool StrobeLit(LedType? fixture, int dmxValue, long nowMs)
+        {
+            double speed;
+            if (fixture != null && isBeamWash(fixture.Value))
+            {
+                if (dmxValue >= BeamOpen - 1 && dmxValue <= BeamOpen + 2) return true;
+                if (dmxValue <= 3 || dmxValue >= 252) return false;
+                speed = dmxValue <= BeamStrobeFast
+                    ? (dmxValue - BeamStrobeSlow) / (double)(BeamStrobeFast - BeamStrobeSlow)
+                    : 0.6;
+            }
+            else
+            {
+                if (dmxValue <= 0) return true;
+                speed = dmxValue / 255.0;
+            }
+            var period = 500 - 430 * speed;   // ms entre deux éclairs
+            return nowMs % (long)period < period * 0.3;
+        }
+
         private static bool isBeamWash(LedType fixture)
         {
             return fixture == LedType.BeamWash7 || fixture == LedType.BeamWash7Hsi;

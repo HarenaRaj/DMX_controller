@@ -62,6 +62,18 @@ namespace HLight.Services
             return LiveTransition.FadeOf(cue.FadeMs ?? AmbianceOf(cue)?.FadeMs);
         }
 
+        /// <summary>Type de transition de la ligne : le sien, sinon celui de l'ambiance.</summary>
+        public static string TransitionOf(CueData cue)
+        {
+            return LiveTransition.Normalize(cue?.Transition ?? AmbianceOf(cue)?.Transition);
+        }
+
+        /// <summary>« Par le noir 3 s », « Instantané »...</summary>
+        public static string TransitionText(CueData cue, bool instant = false)
+        {
+            return LiveTransition.TransitionText(TransitionOf(cue), instant ? 0 : FadeOf(cue));
+        }
+
         /// <summary>« 3. Entrée du chanteur (Ambiance bleue) ».</summary>
         public static string Describe(CueData cue)
         {
@@ -114,8 +126,8 @@ namespace HLight.Services
                 return false;
             }
             CurrentKey = cue.Key;
-            GlobalAnimations.Recall(ambiance, groups(), instant ? 0 : FadeOf(cue));
-            StatusNotifier.Show($"GO · {Describe(cue)} · fondu {LiveTransition.FadeText(instant ? 0 : FadeOf(cue))}" +
+            GlobalAnimations.Recall(ambiance, groups(), instant ? 0 : FadeOf(cue), TransitionOf(cue));
+            StatusNotifier.Show($"GO · {Describe(cue)} · {TransitionText(cue, instant).ToLowerInvariant()}" +
                                 (Next != null ? $" · suivant : {Describe(Next)}" : " · dernière ligne"));
             raiseChanged();
             return true;

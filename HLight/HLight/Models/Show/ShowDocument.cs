@@ -369,6 +369,10 @@ namespace HLight.Models.Show
         [DataMember(Name = "targetX", Order = 10, IsRequired = false)] public double TargetX { get; set; }
         [DataMember(Name = "targetDepth", Order = 11, IsRequired = false)] public double TargetDepth { get; set; } = DefaultTargetDepth;
         [DataMember(Name = "targetHeight", Order = 12, IsRequired = false)] public double TargetHeight { get; set; } = DefaultTargetHeight;
+        /// <summary>Zoom des lyres pendant le mouvement (canal Zoom : 0 = faisceau large, 255 = serré) ; absent : le zoom ne change pas.</summary>
+        [DataMember(Name = "zoom", Order = 13, IsRequired = false, EmitDefaultValue = false)] public int? Zoom { get; set; }
+        /// <summary>Zoom à mi-tour : le faisceau « respire » de <see cref="Zoom"/> à celui-ci et revient ; absent : zoom fixe.</summary>
+        [DataMember(Name = "zoomTo", Order = 14, IsRequired = false, EmitDefaultValue = false)] public int? ZoomTo { get; set; }
 
         public MovementData Clone() => (MovementData)MemberwiseClone();
 
@@ -377,7 +381,8 @@ namespace HLight.Models.Show
             return other != null && Shape == other.Shape && Azimuth == other.Azimuth && Elevation == other.Elevation
                 && Width == other.Width && Height == other.Height && Points == other.Points
                 && Reverse == other.Reverse && Spread == other.Spread
-                && Focus == other.Focus && TargetX == other.TargetX && TargetDepth == other.TargetDepth && TargetHeight == other.TargetHeight;
+                && Focus == other.Focus && TargetX == other.TargetX && TargetDepth == other.TargetDepth && TargetHeight == other.TargetHeight
+                && Zoom == other.Zoom && ZoomTo == other.ZoomTo;
         }
     }
 
@@ -392,6 +397,12 @@ namespace HLight.Models.Show
         [DataMember(Name = "groups", Order = 4)] public List<GlobalGroupData> Groups { get; set; } = new List<GlobalGroupData>();
         /// <summary>Fondu depuis l'ambiance d'avant, en ms (0 : instantané ; absent : fondu par défaut, 2 s).</summary>
         [DataMember(Name = "fadeMs", Order = 5, IsRequired = false, EmitDefaultValue = false)] public int? FadeMs { get; set; }
+        /// <summary>Type de transition depuis l'ambiance d'avant (LiveTransition : fondu, par le noir, balayage...) ; absent : fondu.</summary>
+        [DataMember(Name = "transition", Order = 6, IsRequired = false, EmitDefaultValue = false)] public string Transition { get; set; }
+        /// <summary>Catégorie (onglet du bandeau des ambiances) ; absente : sans catégorie.</summary>
+        [DataMember(Name = "category", Order = 7, IsRequired = false, EmitDefaultValue = false)] public string Category { get; set; }
+        /// <summary>Allure (AmbiancePace) : absente = lente (l'originale), « medium » ou « fast ».</summary>
+        [DataMember(Name = "pace", Order = 8, IsRequired = false, EmitDefaultValue = false)] public string Pace { get; set; }
     }
 
     /// <summary>Ligne du conducteur : une ambiance, une note (« Entrée du chanteur »), un fondu propre ou celui de l'ambiance.</summary>
@@ -403,6 +414,8 @@ namespace HLight.Models.Show
         [DataMember(Name = "note", Order = 2, IsRequired = false, EmitDefaultValue = false)] public string Note { get; set; }
         /// <summary>Fondu de cette ligne en ms (absent : celui de l'ambiance).</summary>
         [DataMember(Name = "fadeMs", Order = 3, IsRequired = false, EmitDefaultValue = false)] public int? FadeMs { get; set; }
+        /// <summary>Type de transition de cette ligne (absent : celui de l'ambiance).</summary>
+        [DataMember(Name = "transition", Order = 4, IsRequired = false, EmitDefaultValue = false)] public string Transition { get; set; }
     }
 
     /// <summary>Tempo d'une horloge (Couleurs ou Lyres) : BPM (0 = aucun), division du pas, synchro.</summary>

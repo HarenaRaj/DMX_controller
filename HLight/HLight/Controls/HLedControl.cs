@@ -53,6 +53,22 @@ namespace HLight
         private int[] _transitionFrom;
         private long _transitionStartMs;
         private int _transitionMs;
+        private string _transitionStyle = LiveTransition.Fade;
+        private double _transitionOffset;
+        // Avancement de la transition (0 à 1, linéaire) et, en clignotement, la nouvelle ambiance affichée
+        private double _transitionProgress = 1;
+        private bool _blinkShowsNew;
+
+        // Blanc par Temp. couleur (0 = sans, 1 à 255 = blanc à fond) : il ne fond pas, il s'allume ou s'éteint d'un coup.
+        // Un fondu qui l'allume ou l'éteint passe donc par le noir du Dimmer : l'ancienne couleur descend,
+        // tout change au noir, la nouvelle monte (même durée).
+        private int _ctIndex = -2, _dimmerIndex = -2;
+        private int[] _dipFrom;
+        private long _dipStartMs;
+        private int _dipMs;
+        private bool _transitionDip;
+        // Horloge de la dernière mise à jour (stroboscope de l'aperçu)
+        private long _nowMs;
 
         // Couches de flash actives (la dernière ajoutée est prioritaire)
         private readonly List<KeyValuePair<object, IDictionary<ChannelType, int>>> _flashes =
@@ -204,7 +220,9 @@ namespace HLight
         /// </summary>
         public void UpdateOutput(long nowMs)
         {
-            var blend = updateTransition(nowMs);
+            _nowMs = nowMs;
+            updateTransition(nowMs);
+            var dip = updateWhiteDip(nowMs);
             for (int i = 0; i < OutputLed.Channels.Count; i++)
             {
                 var output = OutputLed.Channels[i];
@@ -232,13 +250,21 @@ namespace HLight
                         ? target
                         : _fadeFrom[i] + (int)Math.Round((target - _fadeFrom[i]) * progress);
                 }
+                // Le blanc (Temp. couleur) s'allume ou s'éteint : fondu par le noir
+                if (dip >= 0 && isDipChannel(output.Type)) value = dipValue(output.Type, _dipFrom[i], target, dip);
+                // Transition entre ambiances par le noir : en dessous, les couleurs sont déjà à leur valeur
+                // (à la fin de la transition, rien ne revient en arrière)
+                if (_transitionDip && isDipChannel(output.Type))
+                {
+                    value = target;
+                    _fadeFrom[i] = target;
+                }
                 _raw[i] = value;
 
                 // Fondu entre ambiances : de ce qui sortait au rappel vers la nouvelle ambiance (qui tourne déjà)
                 if (_transitionFrom != null && i < _transitionFrom.Length && isFadeable(output.Type))
                 {
-                    var from = _transitionFrom[i];
-                    value = from + (int)Math.Round((value - from) * blend);
+                    value = blendTransition(output.Type, _transitionFrom[i], value, target);
                 }
                 output.Value = value;
             }
@@ -259,9 +285,10 @@ namespace HLight
 
             // Fondu au noir : l'intensité baisse progressivement ; les lyres partent tout de suite
             // à Pan 0 / Tilt 0, moteurs à pleine vitesse (aussi pendant le retour, jusqu'à la fin du fondu)
-            var rest = LiveOutput.RestLevel;
-            var parked = LiveOutput.Rest;
-            var fastMotors = parked || rest < 1;
+            // Niveau gardé (sauf lyres) ; LED principales allumées pendant le fondu : levé pour elles seules
+            var rest = LiveOutput.RestIntensity(IsMainLight, _hasPosition);
+            var parked = LiveOutput.IsParked(IsMainLight);
+            var fastMotors = parked || LiveOutput.RestProgress(IsMainLight) < 1;
             var master = (int)Math.Round(LiveOutput.GrandMaster * rest);
             var hasDimmer = findChannel(OutputLed.Channels, ChannelType.Dimmer) != null;
             var fixture = Led.StoreLed?.Type ?? OutputLed.StoreLed?.Type ?? LedType.LPC007H;
@@ -350,8 +377,14 @@ namespace HLight
             var dimmer = findChannel(OutputLed.Channels, ChannelType.Dimmer) == null
                 ? LiveOutput.MaxLevel
                 : getEffectiveValue(ChannelType.Dimmer);
-            var master = LiveOutput.Blackout ? 0 : (int)Math.Round(LiveOutput.GrandMaster * LiveOutput.RestLevel);
+            var master = LiveOutput.Blackout ? 0 : (int)Math.Round(LiveOutput.GrandMaster * LiveOutput.RestIntensity(IsMainLight, _hasPosition));
             var intensity = dimmer * master / LiveOutput.MaxLevel;
+            // Stroboscope : l'aperçu clignote comme le projecteur (éteint entre deux éclairs)
+            if (findChannel(OutputLed.Channels, ChannelType.Strobe) != null && Led.StoreLed != null)
+            {
+                var strobe = FixtureDmx.ToDmx(Led.StoreLed.Type, ChannelType.Strobe, getEffectiveValue(ChannelType.Strobe));
+                if (!FixtureDmx.StrobeLit(Led.StoreLed.Type, strobe, _nowMs)) intensity = 0;
+            }
 
             ChangeColor(255, red * intensity / 255, green * intensity / 255, blue * intensity / 255);
             updatePositionPreview();
@@ -362,7 +395,7 @@ namespace HLight
         {
             if (!_hasPosition) return;
             // Fondu au noir : lyres à Pan 0 / Tilt 0
-            var parked = LiveOutput.Rest;
+            var parked = LiveOutput.IsParked(IsMainLight);
             var pan = parked ? 0 : getEffectiveValue(ChannelType.Pan) * 256 + getEffectiveValue(ChannelType.PanFine);
             var tilt = parked ? 0 : getEffectiveValue(ChannelType.Tilt) * 256 + getEffectiveValue(ChannelType.TiltFine);
             var zoom = getEffectiveValue(ChannelType.Zoom);
@@ -505,32 +538,196 @@ namespace HLight
         }
 
         /// <summary>
-        /// Fondu entre ambiances : un nouveau fondu garde ce que la LED envoie à cet instant comme départ.
-        /// Renvoie la part de la nouvelle ambiance (0 à 1, courbe douce).
+        /// Transition entre ambiances : une nouvelle transition garde ce que la LED envoie à cet instant comme départ
+        /// (avec son type et, balayage ou un par un, le moment où cette LED change).
         /// </summary>
-        private double updateTransition(long nowMs)
+        private void updateTransition(long nowMs)
         {
             var generation = LiveTransition.Generation;
             if (generation != _transitionGeneration)
             {
                 _transitionGeneration = generation;
                 _transitionMs = LiveTransition.DurationMs;
+                _transitionStyle = LiveTransition.Style;
+                _transitionOffset = LiveTransition.OffsetOf(Led.Key);
                 _transitionStartMs = nowMs;
                 _transitionFrom = null;
+                _transitionDip = false;
                 if (_transitionMs > 0)
                 {
                     _transitionFrom = new int[OutputLed.Channels.Count];
                     for (int i = 0; i < _transitionFrom.Length; i++) _transitionFrom[i] = OutputLed.Channels[i].Value;
+                    // Le blanc (Temp. couleur) d'avant et celui de la nouvelle ambiance diffèrent : la transition passe par le noir,
+                    // et c'est la seule (un passage par le noir entre deux pas, en cours ou à venir, la doublerait)
+                    findDipChannels();
+                    if (_ctIndex >= 0 && _dimmerIndex >= 0
+                        && _transitionStyle != LiveTransition.DipToBlack && _transitionStyle != LiveTransition.WhiteFlash
+                        && _transitionStyle != LiveTransition.Blink)
+                    {
+                        var ctTarget = ClampDmx(_ctIndex < Led.Channels.Count ? Led.Channels[_ctIndex].Value : 0);
+                        _transitionDip = (_transitionFrom[_ctIndex] == 0) != (ctTarget == 0);
+                        if (_transitionDip) _dipFrom = null;
+                    }
                 }
             }
-            if (_transitionFrom == null) return 1;
+            if (_transitionFrom == null) return;
             var progress = (nowMs - _transitionStartMs) / (double)_transitionMs;
             if (progress >= 1)
             {
                 _transitionFrom = null;
-                return 1;
+                _transitionDip = false;
+                _transitionProgress = 1;
+                return;
             }
-            return LiveTransition.Ease(progress);
+            _transitionProgress = Math.Max(0, progress);
+            if (_transitionStyle == LiveTransition.Blink)
+            {
+                // Une bascule toutes les ~150 ms ; la nouvelle ambiance reste allumée de plus en plus longtemps
+                var flashes = Math.Max(3, (int)Math.Round(_transitionMs / 150.0));
+                var cycle = _transitionProgress * flashes;
+                _blinkShowsNew = cycle - Math.Floor(cycle) < _transitionProgress;
+            }
+        }
+
+        /// <summary>
+        /// Fondu par le noir quand le blanc (Temp. couleur) s'allume ou s'éteint : démarre quand sa cible passe
+        /// de 0 à une valeur ou l'inverse (fondu des couleurs en cours). Renvoie son avancement (0 à 1), −1 s'il n'y en a pas.
+        /// Prépare aussi le même passage par le noir pour la transition entre ambiances.
+        /// </summary>
+        private double updateWhiteDip(long nowMs)
+        {
+            findDipChannels();
+            if (_ctIndex < 0 || _dimmerIndex < 0) return -1;
+            var ctTarget = ClampDmx(_ctIndex < Led.Channels.Count ? Led.Channels[_ctIndex].Value : 0);
+            // Pendant une transition qui passe déjà par le noir : pas de second passage
+            if (FadeTimeMs > 0 && !_transitionDip && ctTarget != _fadeTo[_ctIndex] && (_raw[_ctIndex] == 0) != (ctTarget == 0))
+            {
+                _dipFrom = (int[])_raw.Clone();
+                _dipStartMs = nowMs;
+                _dipMs = FadeTimeMs;
+            }
+            if (_dipFrom == null) return -1;
+            var progress = (nowMs - _dipStartMs) / (double)_dipMs;
+            if (progress >= 1)
+            {
+                _dipFrom = null;
+                return -1;
+            }
+            return Math.Max(0, progress);
+        }
+
+        private void findDipChannels()
+        {
+            if (_ctIndex != -2) return;
+            _ctIndex = OutputLed.Channels.FindIndex(x => x.Type == ChannelType.ColorTemperature);
+            _dimmerIndex = OutputLed.Channels.FindIndex(x => x.Type == ChannelType.Dimmer);
+        }
+
+        /// <summary>Canaux qui passent par le noir : le Dimmer descend puis remonte, les couleurs changent au noir.</summary>
+        private static bool isDipChannel(ChannelType type)
+        {
+            return type == ChannelType.Dimmer || type == ChannelType.Red || type == ChannelType.Green || type == ChannelType.Blue
+                || type == ChannelType.White || type == ChannelType.ColorTemperature || type == ChannelType.Hue || type == ChannelType.Saturation;
+        }
+
+        // Passage par le noir : descente jusqu'à DipDown, noir jusqu'à DipUp, remontée. Sous DipFloor le Dimmer coupe net :
+        // les LED clignotent sur les valeurs très basses, on ne s'y attarde pas.
+        private const double DipDown = 0.45, DipUp = 0.55;
+        private const int DipFloor = 26;
+
+        /// <summary>
+        /// Valeur au point <paramref name="progress"/> (0 à 1) d'un passage par le noir de <paramref name="from"/> à <paramref name="to"/> :
+        /// le Dimmer descend (linéaire) puis coupe sous ~10 %, reste au noir, repart de ~10 % ; les couleurs changent
+        /// au début du noir (le projecteur a le temps de changer dans le noir).
+        /// </summary>
+        private static int dipValue(ChannelType type, int from, int to, double progress)
+        {
+            // Couleurs : au moment où un Dimmer à fond est coupé (plus tôt, il l'est déjà)
+            if (type != ChannelType.Dimmer) return progress < DipDown * (1 - DipFloor / 255.0) ? from : to;
+            if (progress < DipDown) return dipLevel(from, 1 - progress / DipDown);
+            if (progress < DipUp) return 0;
+            return dipLevel(to, (progress - DipUp) / (1 - DipUp));
+        }
+
+        private static int dipLevel(int full, double share)
+        {
+            var value = (int)Math.Round(full * Math.Max(0, Math.Min(1, share)));
+            return value < DipFloor ? 0 : value;
+        }
+
+        /// <summary>
+        /// Valeur d'un canal pendant la transition, de <paramref name="from"/> (au rappel) à <paramref name="to"/>
+        /// (la nouvelle ambiance, fondus compris) ; <paramref name="target"/> : sa valeur visée.
+        /// </summary>
+        private int blendTransition(ChannelType type, int from, int to, int target)
+        {
+            var p = _transitionProgress;
+            var movement = type == ChannelType.Pan || type == ChannelType.Tilt || type == ChannelType.Zoom;
+            switch (_transitionStyle)
+            {
+                case LiveTransition.DipToBlack:
+                    // Les lyres se placent pendant le noir (du quart aux trois quarts)
+                    if (movement) return mix(from, to, LiveTransition.Ease((p - 0.25) / 0.5));
+                    if (_dimmerIndex >= 0 && isDipChannel(type)) return dipValue(type, from, to, p);
+                    if (isIntensity(type))
+                    {
+                        return p < 0.5
+                            ? (int)Math.Round(from * (1 - LiveTransition.Ease(p * 2)))
+                            : (int)Math.Round(to * LiveTransition.Ease(p * 2 - 1));
+                    }
+                    // Couleur : elle change pendant le noir
+                    return p < 0.5 ? from : to;
+                case LiveTransition.WhiteFlash:
+                    if (movement) return mix(from, to, LiveTransition.Ease(p));
+                    const double peak = 0.1;
+                    var white = flashValue(type, from);
+                    return p < peak
+                        ? mix(from, white, p / peak)
+                        : mix(white, to, LiveTransition.Ease((p - peak) / (1 - peak)));
+                case LiveTransition.Blink:
+                    if (movement) return mix(from, to, LiveTransition.Ease(p));
+                    return _blinkShowsNew ? to : from;
+                default:
+                    // Fondu (fenêtre = toute la durée) ou chacun son tour
+                    var window = LiveTransition.WindowOf(_transitionStyle);
+                    var start = _transitionOffset * (1 - window);
+                    var local = (p - start) / window;
+                    // Blanc (Temp. couleur) allumé ou éteint : par le noir, vers la valeur visée (sans second passage par le noir)
+                    if (_transitionDip && isDipChannel(type)) return dipValue(type, from, target, Math.Max(0, Math.Min(1, local)));
+                    return mix(from, to, LiveTransition.Ease(local));
+            }
+        }
+
+        private static int mix(int from, int to, double amount)
+        {
+            amount = Math.Max(0, Math.Min(1, amount));
+            return from + (int)Math.Round((to - from) * amount);
+        }
+
+        /// <summary>Canal qui fait l'intensité : le Dimmer, ou Rouge / Vert / Bleu / Blanc si la LED n'en a pas.</summary>
+        private bool isIntensity(ChannelType type)
+        {
+            if (findChannel(OutputLed.Channels, ChannelType.Dimmer) != null) return type == ChannelType.Dimmer;
+            return type == ChannelType.Red || type == ChannelType.Green || type == ChannelType.Blue || type == ChannelType.White;
+        }
+
+        /// <summary>Valeur du canal au sommet du flash blanc (tout à fond, sans couleur).</summary>
+        private static int flashValue(ChannelType type, int from)
+        {
+            switch (type)
+            {
+                case ChannelType.Dimmer:
+                case ChannelType.Red:
+                case ChannelType.Green:
+                case ChannelType.Blue:
+                case ChannelType.White:
+                    return 255;
+                case ChannelType.Saturation:
+                case ChannelType.ColorTemperature:
+                    return 0;
+                default:
+                    return from;
+            }
         }
 
         private static bool isFadeable(ChannelType type)
